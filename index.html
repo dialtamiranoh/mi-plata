@@ -154,6 +154,11 @@
     <div class="chips" id="rMedio"></div>
     <label for="rCat">Categoría</label>
     <select id="rCat"><option value="">Automática (según las reglas)</option></select>
+    <div id="rParejaBox" class="hidden">
+      <label for="rPct" id="rPctLabel">Parte que le corresponde a la otra persona</label>
+      <div class="chips" id="rPct"><button type="button" class="chip on" data-p="50">50%</button><button type="button" class="chip" data-p="100">100%</button><button type="button" class="chip" data-p="30">30%</button><button type="button" class="chip" data-p="70">70%</button></div>
+      <p class="sub" id="rPctOut"></p>
+    </div>
     <button class="main" id="rGo">Guardar</button>
   </section>
 
@@ -228,7 +233,7 @@
 
   // Auto-actualización: el ícono de la pantalla de inicio guarda su propia copia de la página.
   // Al abrir, compara esta versión con la publicada en GitHub y, si cambió, recarga sin caché.
-  var VERSION = '2026-12-28.4';
+  var VERSION = '2026-12-28.5';
   function revisarVersion() {
     fetch('index.html?nocache=' + Date.now(), { cache: 'no-store' }).then(function (r) { return r.text(); }).then(function (t) {
       var m = t.match(/var VERSION = '([^']+)'/);
@@ -455,15 +460,34 @@
     }).catch(function (err) { s.disabled = false; toast(err.message); });
   });
 
+  // Categoría Pareja: el gasto entra a tu bolsa compartida con el % elegido
+  var rPct = 50;
+  function rPareja() {
+    var es = $('rCat').value === 'Pareja', nom = (data && data.pareja) || 'la otra persona';
+    $('rParejaBox').classList.toggle('hidden', !es);
+    if (!es) return;
+    $('rPctLabel').textContent = 'Parte que le corresponde a ' + nom;
+    var m = num($('rMonto').value);
+    $('rPctOut').textContent = m ? 'Va a tu bolsa "Pagué yo": ' + nom + ' te debe ' + money(Math.round(m * rPct / 100)) + ' de ' + money(m) + '.' : 'Va a tu bolsa "Pagué yo" con este %.';
+  }
+  $('rCat').addEventListener('change', rPareja);
+  $('rMonto').addEventListener('input', rPareja);
+  $('rPct').addEventListener('click', function (e) {
+    var b = e.target.closest('button'); if (!b) return; rPct = Number(b.dataset.p);
+    [].forEach.call($('rPct').children, function (c) { c.classList.toggle('on', c === b); });
+    rPareja();
+  });
+
   $('rGo').onclick = function () {
     var on = $('rMedio').querySelector('.on');
     var body = { accion: 'agregar', monto: num($('rMonto').value), desc: $('rDesc').value.trim(), medio: on ? on.dataset.m : 'Efectivo', categoria: $('rCat').value };
+    if (body.categoria === 'Pareja') body.pct = rPct;
     if (!body.monto) return toast('Falta el monto');
     if (!body.desc) return toast('Falta la descripción');
     $('rGo').disabled = true;
     api(body).then(function (r) {
       if (r.error) throw new Error(r.error);
-      toast('Guardado · ' + r.categoria); $('rMonto').value = ''; $('rDesc').value = ''; $('rCat').value = '';
+      toast(r.bolsa ? 'Guardado · a tu bolsa: te deben ' + money(r.bolsa) : 'Guardado · ' + r.categoria); $('rMonto').value = ''; $('rDesc').value = ''; $('rCat').value = ''; rPareja();
       return cargar(true);
     }).catch(function (e) { toast(e.message); }).then(function () { $('rGo').disabled = false; });
   };
