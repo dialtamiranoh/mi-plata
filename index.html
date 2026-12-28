@@ -132,14 +132,17 @@
   </section>
 
   <section id="v-saldos" class="view hidden">
-    <h1>Saldos del banco</h1>
-    <p class="muted">Anótalos cuando llegue el sueldo o pagues una tarjeta. Desde ese momento la planilla descuenta sola lo que llega por correo.</p>
+    <h1>Saldos</h1>
+    <h2 style="margin-top:0">Ahora, según los correos</h2>
+    <div class="card" id="estimado"></div>
+    <p class="muted" id="bFecha"></p>
+    <h2>Corregir con lo que dice el banco</h2>
+    <p class="muted">Hazlo cuando llegue el sueldo o pagues una tarjeta. Al guardar, las compras con tarjeta por pagar vuelven a cero, así que no lo hagas antes de pagarlas. Deja en blanco lo que no quieras cambiar.</p>
     <label for="bCuenta">Cuenta corriente disponible</label><input id="bCuenta" inputmode="numeric">
     <label for="bLinea">Línea de crédito disponible</label><input id="bLinea" inputmode="numeric">
     <label for="bVisa">Cupo disponible Visa</label><input id="bVisa" inputmode="numeric">
     <label for="bCmr">Cupo disponible CMR</label><input id="bCmr" inputmode="numeric">
-    <button class="main" id="bGo">Guardar saldos</button>
-    <p class="muted" id="bFecha"></p>
+    <button class="main" id="bGo">Guardar saldos del banco</button>
     <p class="muted"><a href="#" id="logout">Desconectar este teléfono</a></p>
   </section>
 </main>
@@ -231,11 +234,11 @@
         $('rMedio').appendChild(b);
       });
     }
-    // Saldos (valores actuales)
-    [['bCuenta', d.cuenta_base], ['bLinea', d.linea_base], ['bVisa', d.visa_disponible_base], ['bCmr', d.cmr_disponible_base]].forEach(function (x) {
-      if (!$(x[0]).value) $(x[0]).value = money(x[1]);
-    });
-    $('bFecha').textContent = 'Última vez: ' + (d.saldos_fecha || '—');
+    // Saldos: lo estimado ahora con los correos (lo anotado en el banco menos lo que ha llegado por correo desde entonces)
+    var est = [['Cuenta corriente', d.cuenta], ['Línea de crédito', d.linea], ['Cupo Visa', d.visa_disponible], ['Cupo CMR', d.cmr_disponible]];
+    $('estimado').innerHTML = est.map(function (f) { return '<div class="row"><span class="label">' + f[0] + '</span><b>' + money(f[1]) + '</b></div>'; }).join('');
+    [['bCuenta', d.cuenta], ['bLinea', d.linea], ['bVisa', d.visa_disponible], ['bCmr', d.cmr_disponible]].forEach(function (x) { $(x[0]).placeholder = money(x[1]); });
+    $('bFecha').textContent = 'Partiendo de lo que anotaste el ' + (d.saldos_fecha || '—') + ', menos los movimientos que llegaron por correo.';
   }
 
   function sim() {
@@ -270,7 +273,11 @@
   };
 
   $('bGo').onclick = function () {
-    var body = { accion: 'saldos', cuenta: num($('bCuenta').value), linea: num($('bLinea').value), visa: num($('bVisa').value), cmr: num($('bCmr').value) };
+    // En blanco = se mantiene lo estimado ahora
+    var val = function (id, actual) { return $(id).value.trim() === '' ? Math.round(Number(actual) || 0) : num($(id).value); };
+    var body = { accion: 'saldos', cuenta: val('bCuenta', data && data.cuenta), linea: val('bLinea', data && data.linea),
+      visa: val('bVisa', data && data.visa_disponible), cmr: val('bCmr', data && data.cmr_disponible) };
+    if (!data) return toast('Espera a que carguen los datos');
     $('bGo').disabled = true;
     api(body).then(function (r) {
       if (r.error) throw new Error(r.error);
