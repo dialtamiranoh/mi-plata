@@ -1,0 +1,309 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Mi plata">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
+<meta name="theme-color" content="#F2F2F7" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#000000" media="(prefers-color-scheme: dark)">
+<meta name="robots" content="noindex, nofollow">
+<link rel="apple-touch-icon" href="icon.png">
+<title>Mi plata</title>
+<script>
+// ---------- Puente de correo: ?m=<Message-ID>&g=<id Gmail>&t=<hilo>&u=<cuenta> ----------
+// iPhone/iPad -> app Mail. Computador -> Gmail web. Sin botones.
+(function () {
+  var q = new URLSearchParams(location.search);
+  if (!q.get('m') && !q.get('g')) return;
+  var hex = /^[0-9a-f]{12,}$/;
+  var ios = /iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+  var m = (q.get('m') || '').replace(/[^\w.@+\-=$]/g, '');
+  var mail = m ? 'message:%3C' + encodeURIComponent(m).replace(/%40/g, '@') + '%3E' : '';
+  var g = q.get('g') || '', t = q.get('t') || g, u = q.get('u') || '';
+  var dec = function (h) { return BigInt('0x' + h).toString(); };
+  var gmail = hex.test(g)
+    ? 'https://mail.google.com/mail/' + (u ? '?authuser=' + encodeURIComponent(u) : 'u/0/') + '#all/thread-f:' + dec(hex.test(t) ? t : g) + '%7Cmsg-f:' + dec(g)
+    : 'https://mail.google.com/';
+  window.__puente = { ios: ios, mail: mail, gmail: gmail };
+  location.replace(ios && mail ? mail : gmail);
+})();
+</script>
+<style>
+  :root {
+    --bg: #F2F2F7; --card: #FFFFFF; --ink: #000; --gray: #6C6C70; --line: #3C3C4326; --fill: #E9E9EE;
+    --green: #248A3D; --red: #D70015; --orange: #B25000; --blue: #007AFF;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root { --bg: #000; --card: #1C1C1E; --ink: #fff; --gray: #AEAEB2; --line: #54545899; --fill: #2C2C2E;
+      --green: #30D158; --red: #FF453A; --orange: #FF9F0A; --blue: #0A84FF; }
+  }
+  * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+  html, body { margin: 0; background: var(--bg); color: var(--ink); font: 17px/1.35 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; }
+  main { max-width: 520px; margin: 0 auto; padding: calc(env(safe-area-inset-top) + 16px) 16px calc(env(safe-area-inset-bottom) + 96px); }
+  h1 { font-size: 34px; margin: 8px 4px 16px; letter-spacing: -0.5px; }
+  h2 { font-size: 20px; margin: 24px 4px 8px; }
+  .card { background: var(--card); border-radius: 16px; padding: 16px; margin-bottom: 12px; }
+  .label { color: var(--gray); font-size: 15px; }
+  .hero { font-size: 48px; font-weight: 700; letter-spacing: -1px; margin: 2px 0 4px; font-variant-numeric: tabular-nums; }
+  .row { display: flex; justify-content: space-between; align-items: center; padding: 10px 0; border-top: 0.5px solid var(--line); gap: 12px; }
+  .row:first-child { border-top: 0; }
+  .row b { font-variant-numeric: tabular-nums; white-space: nowrap; }
+  .sem { display: flex; align-items: center; gap: 8px; font-weight: 600; font-size: 15px; }
+  .dot { width: 12px; height: 12px; border-radius: 50%; flex: none; }
+  .verde { color: var(--green); } .ambar { color: var(--orange); } .rojo { color: var(--red); }
+  label { display: block; color: var(--gray); font-size: 15px; margin: 12px 4px 6px; }
+  input, select { width: 100%; font: inherit; color: var(--ink); background: var(--card); border: 0; border-radius: 12px; padding: 14px; appearance: none; -webkit-appearance: none; }
+  input:focus, select:focus { outline: 2px solid var(--blue); }
+  .money { font-size: 28px; font-weight: 700; font-variant-numeric: tabular-nums; }
+  .chips { display: flex; flex-wrap: wrap; gap: 8px; }
+  .chip { border: 0; background: var(--card); color: var(--ink); font: inherit; font-size: 15px; padding: 10px 14px; border-radius: 20px; }
+  .chip.on { background: var(--blue); color: #fff; }
+  button.main { width: 100%; margin-top: 20px; border: 0; border-radius: 14px; padding: 16px; font: inherit; font-weight: 600; background: var(--blue); color: #fff; }
+  button.main:disabled { opacity: .5; }
+  .muted { color: var(--gray); font-size: 13px; margin: 8px 4px; }
+  .pend { display: grid; grid-template-columns: 1fr auto; gap: 4px 12px; align-items: center; }
+  .pend select { grid-column: 1 / -1; background: var(--fill); padding: 10px 12px; }
+  nav { position: fixed; left: 0; right: 0; bottom: 0; display: flex; justify-content: center; background: color-mix(in srgb, var(--card) 88%, transparent);
+    backdrop-filter: blur(20px); -webkit-backdrop-filter: blur(20px); border-top: 0.5px solid var(--line); padding-bottom: env(safe-area-inset-bottom); }
+  nav button { flex: 1; max-width: 130px; border: 0; background: none; color: var(--gray); font: inherit; font-size: 11px; padding: 8px 0 6px; display: flex; flex-direction: column; align-items: center; gap: 2px; }
+  nav button.on { color: var(--blue); }
+  nav svg { width: 26px; height: 26px; }
+  .badge { background: var(--red); color: #fff; border-radius: 10px; font-size: 11px; padding: 0 6px; margin-left: 4px; }
+  .toast { position: fixed; left: 50%; bottom: calc(env(safe-area-inset-bottom) + 90px); transform: translateX(-50%); background: var(--ink); color: var(--bg);
+    padding: 10px 16px; border-radius: 12px; font-size: 15px; opacity: 0; transition: opacity .2s; pointer-events: none; max-width: 90%; text-align: center; }
+  .toast.show { opacity: 1; }
+  .hidden { display: none !important; }
+  a { color: var(--blue); }
+</style>
+</head>
+<body>
+<main id="app">
+  <section id="puente" class="hidden">
+    <h1>Abriendo correo…</h1>
+    <div class="card"><a id="pMail" class="hidden">Abrir en Mail</a><br><a id="pGmail">Abrir en Gmail</a></div>
+  </section>
+
+  <section id="setup" class="hidden">
+    <h1>Mi plata</h1>
+    <p class="muted">Conecta esta app con tu planilla. Los datos se guardan solo en este teléfono.</p>
+    <label for="sUrl">URL de tu Apps Script (termina en /exec)</label>
+    <input id="sUrl" type="url" inputmode="url" autocomplete="off" placeholder="https://script.google.com/macros/s/…/exec">
+    <label for="sKey">Clave (la muestra crearClave en el registro de Apps Script)</label>
+    <input id="sKey" type="password" autocomplete="off">
+    <button class="main" id="sGo">Conectar</button>
+  </section>
+
+  <section id="v-inicio" class="view hidden">
+    <h1>Mi plata</h1>
+    <div class="card">
+      <div class="label">Plata propia</div>
+      <div class="hero" id="propia">—</div>
+      <div class="sem" id="sem"><span class="dot"></span><span>—</span></div>
+    </div>
+    <div class="card">
+      <label for="simIn" style="margin-top:0">¿Puedo comprarlo?</label>
+      <input id="simIn" class="money" inputmode="numeric" placeholder="$0">
+      <div class="sem" id="simOut" style="margin-top:10px"></div>
+    </div>
+    <div class="card" id="detalle"></div>
+    <p class="muted" id="act"></p>
+  </section>
+
+  <section id="v-registrar" class="view hidden">
+    <h1>Registrar</h1>
+    <p class="muted">Para lo que no llega por correo: efectivo, CMR en tienda, sueldo.</p>
+    <label for="rMonto">Monto</label>
+    <input id="rMonto" class="money" inputmode="numeric" placeholder="$0">
+    <label for="rDesc">Descripción</label>
+    <input id="rDesc" maxlength="100" placeholder="Ej: almuerzo, Vega, sueldo">
+    <label>Medio</label>
+    <div class="chips" id="rMedio"></div>
+    <label for="rCat">Categoría</label>
+    <select id="rCat"><option value="">Automática (según las reglas)</option></select>
+    <button class="main" id="rGo">Guardar</button>
+  </section>
+
+  <section id="v-revisar" class="view hidden">
+    <h1>Sin categoría</h1>
+    <div id="pendientes"></div>
+  </section>
+
+  <section id="v-saldos" class="view hidden">
+    <h1>Saldos del banco</h1>
+    <p class="muted">Anótalos cuando llegue el sueldo o pagues una tarjeta. Desde ese momento la planilla descuenta sola lo que llega por correo.</p>
+    <label for="bCuenta">Cuenta corriente disponible</label><input id="bCuenta" inputmode="numeric">
+    <label for="bLinea">Línea de crédito disponible</label><input id="bLinea" inputmode="numeric">
+    <label for="bVisa">Cupo disponible Visa</label><input id="bVisa" inputmode="numeric">
+    <label for="bCmr">Cupo disponible CMR</label><input id="bCmr" inputmode="numeric">
+    <button class="main" id="bGo">Guardar saldos</button>
+    <p class="muted" id="bFecha"></p>
+    <p class="muted"><a href="#" id="logout">Desconectar este teléfono</a></p>
+  </section>
+</main>
+
+<nav id="nav" class="hidden">
+  <button data-v="inicio" class="on"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="2.5" y="6" width="19" height="13" rx="3"/><path d="M2.5 10h19M16 14.5h2"/></svg>Inicio</button>
+  <button data-v="registrar"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><circle cx="12" cy="12" r="9.5"/><path d="M12 7.5v9M7.5 12h9"/></svg>Registrar</button>
+  <button data-v="revisar"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 6h16M4 12h10M4 18h7"/><circle cx="18" cy="17" r="3"/></svg><span>Revisar<span class="badge hidden" id="nBadge"></span></span></button>
+  <button data-v="saldos"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 10l9-6 9 6M5 10v8M9.5 10v8M14.5 10v8M19 10v8M3 20h18"/></svg>Saldos</button>
+</nav>
+<div class="toast" id="toast"></div>
+
+<script>
+(function () {
+  if (window.__puente) {           // puente: mostrar enlaces por si el sistema no abrió nada
+    var p = window.__puente;
+    document.getElementById('puente').classList.remove('hidden');
+    var a = document.getElementById('pMail'); if (p.ios && p.mail) { a.href = p.mail; a.classList.remove('hidden'); }
+    document.getElementById('pGmail').href = p.gmail;
+    return;
+  }
+
+  var $ = function (id) { return document.getElementById(id); };
+  var KEY = 'miplata.v1', cfg = {}, data = null;
+  try { cfg = JSON.parse(localStorage.getItem(KEY) || '{}'); } catch (e) { cfg = {}; }
+  var save = function () { try { localStorage.setItem(KEY, JSON.stringify(cfg)); } catch (e) {} };
+  var money = function (v) { v = Math.round(Number(v) || 0); return (v < 0 ? '−' : '') + '$' + Math.abs(v).toLocaleString('es-CL'); };
+  var num = function (s) { return Number(String(s || '').replace(/[^\d]/g, '')) || 0; };
+  var toast = function (t) { var el = $('toast'); el.textContent = t; el.classList.add('show'); clearTimeout(toast.h); toast.h = setTimeout(function () { el.classList.remove('show'); }, 2600); };
+  var esc = function (s) { return String(s).replace(/[&<>"']/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]; }); };
+
+  // Formato de monto mientras se escribe
+  ['simIn', 'rMonto', 'bCuenta', 'bLinea', 'bVisa', 'bCmr'].forEach(function (id) {
+    $(id).addEventListener('input', function (e) { var n = num(e.target.value); e.target.value = n ? money(n) : ''; if (id === 'simIn') sim(); });
+  });
+
+  function api(body) {
+    if (!body) return fetch(cfg.url + '?k=' + encodeURIComponent(cfg.key), { redirect: 'follow' }).then(function (r) { return r.json(); });
+    body.k = cfg.key;
+    return fetch(cfg.url, { method: 'POST', redirect: 'follow', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: JSON.stringify(body) })
+      .then(function (r) { return r.json(); });
+  }
+
+  function cargar(silencioso) {
+    return api().then(function (d) {
+      if (d.error) throw new Error(d.error);
+      data = d; pintar();
+    }).catch(function (e) {
+      if (String(e.message) === 'sin acceso') { toast('Clave incorrecta'); mostrarSetup(); return; }
+      if (!silencioso) toast('No se pudo cargar: ' + e.message);
+    });
+  }
+
+  function pintar() {
+    var d = data, propia = Number(d.plata_propia), sem = String(d.semaforo || '');
+    $('propia').textContent = money(propia);
+    $('propia').className = 'hero ' + (sem || (propia > 0 ? 'verde' : 'rojo'));
+    var motivo = sem === 'rojo' ? (Number(d.deuda_nueva) > 0 ? 'Deuda nueva este mes: ' + money(d.deuda_nueva) : 'Sin plata propia: todo gasto es deuda')
+      : sem === 'ambar' ? 'Gastas más rápido que el plan' : 'Vas dentro del plan';
+    $('sem').className = 'sem ' + sem;
+    $('sem').innerHTML = '<span class="dot" style="background:currentColor"></span><span>' + esc(motivo) + '</span>';
+    var filas = [
+      ['En cuenta corriente', money(d.cuenta)],
+      ['Compras con tarjeta por pagar', money(d.compras_tarjeta)],
+      ['Crédito disponible (prestado)', money(d.credito_disponible)],
+      ['Queda del presupuesto del mes', money(d.libre)],
+      ['Abonos de ' + esc(d.abono_mes || 'este mes') + ' (plan)', money(Number(d.abono_cmr) + Number(d.abono_visa) + Number(d.abono_linea))],
+      ['Deuda total', money(d.deuda_total)],
+      ['Libre de deuda', esc(d.libre_de_deuda || '—')]
+    ];
+    $('detalle').innerHTML = filas.map(function (f) { return '<div class="row"><span class="label">' + f[0] + '</span><b>' + f[1] + '</b></div>'; }).join('');
+    $('act').textContent = 'Saldos del banco al ' + (d.saldos_fecha || '—') + ' · actualizado ' + (d.generado || '');
+    sim();
+    // Revisar
+    var lista = d.sin_categoria_lista || [];
+    $('nBadge').textContent = lista.length; $('nBadge').classList.toggle('hidden', !lista.length);
+    var opts = (d.categorias || []).map(function (c) { return '<option>' + esc(c) + '</option>'; }).join('');
+    $('pendientes').innerHTML = lista.length ? lista.map(function (p) {
+      return '<div class="card pend"><div><b>' + esc(p.desc) + '</b><div class="label">' + esc(p.fecha) + '</div></div><b>' + money(p.monto) + '</b>' +
+        '<select data-fila="' + p.fila + '" data-desc="' + esc(p.desc) + '"><option value="">Elegir categoría…</option>' + opts + '</select></div>';
+    }).join('') : '<div class="card"><div class="sem verde"><span class="dot" style="background:currentColor"></span>Todo categorizado</div></div>';
+    // Registrar
+    if ($('rCat').options.length < 2) $('rCat').insertAdjacentHTML('beforeend', opts);
+    if (!$('rMedio').children.length) {
+      (d.medios || []).forEach(function (m, i) {
+        var b = document.createElement('button'); b.className = 'chip' + (m === 'Efectivo' ? ' on' : ''); b.type = 'button';
+        b.textContent = m === 'Ingreso' ? 'Ingreso / sueldo' : m; b.dataset.m = m;
+        b.onclick = function () { [].forEach.call($('rMedio').children, function (c) { c.classList.remove('on'); }); b.classList.add('on'); };
+        $('rMedio').appendChild(b);
+      });
+    }
+    // Saldos (valores actuales)
+    [['bCuenta', d.cuenta_base], ['bLinea', d.linea_base], ['bVisa', d.visa_disponible_base], ['bCmr', d.cmr_disponible_base]].forEach(function (x) {
+      if (!$(x[0]).value) $(x[0]).value = money(x[1]);
+    });
+    $('bFecha').textContent = 'Última vez: ' + (d.saldos_fecha || '—');
+  }
+
+  function sim() {
+    if (!data) return;
+    var x = num($('simIn').value), q = Number(data.plata_propia) - x;
+    if (!x) { $('simOut').innerHTML = ''; return; }
+    $('simOut').className = 'sem ' + (q >= 0 ? 'verde' : 'rojo');
+    $('simOut').innerHTML = '<span class="dot" style="background:currentColor"></span><span>' +
+      (q >= 0 ? 'Sí. Te quedarían ' + money(q) + ' de plata propia' : 'Sería deuda nueva por ' + money(-q)) + '</span>';
+  }
+
+  $('pendientes').addEventListener('change', function (e) {
+    var s = e.target; if (!s.dataset.fila || !s.value) return;
+    s.disabled = true;
+    api({ accion: 'categorizar', fila: Number(s.dataset.fila), desc: s.dataset.desc, categoria: s.value }).then(function (r) {
+      if (r.error) throw new Error(r.error);
+      toast('Guardado como ' + s.value); return cargar(true);
+    }).catch(function (err) { s.disabled = false; toast(err.message); });
+  });
+
+  $('rGo').onclick = function () {
+    var on = $('rMedio').querySelector('.on');
+    var body = { accion: 'agregar', monto: num($('rMonto').value), desc: $('rDesc').value.trim(), medio: on ? on.dataset.m : 'Efectivo', categoria: $('rCat').value };
+    if (!body.monto) return toast('Falta el monto');
+    if (!body.desc) return toast('Falta la descripción');
+    $('rGo').disabled = true;
+    api(body).then(function (r) {
+      if (r.error) throw new Error(r.error);
+      toast('Guardado · ' + r.categoria); $('rMonto').value = ''; $('rDesc').value = ''; $('rCat').value = '';
+      return cargar(true);
+    }).catch(function (e) { toast(e.message); }).then(function () { $('rGo').disabled = false; });
+  };
+
+  $('bGo').onclick = function () {
+    var body = { accion: 'saldos', cuenta: num($('bCuenta').value), linea: num($('bLinea').value), visa: num($('bVisa').value), cmr: num($('bCmr').value) };
+    $('bGo').disabled = true;
+    api(body).then(function (r) {
+      if (r.error) throw new Error(r.error);
+      toast('Saldos guardados'); ['bCuenta', 'bLinea', 'bVisa', 'bCmr'].forEach(function (id) { $(id).value = ''; }); return cargar(true);
+    }).catch(function (e) { toast(e.message); }).then(function () { $('bGo').disabled = false; });
+  };
+
+  function ver(v) {
+    [].forEach.call(document.querySelectorAll('.view'), function (s) { s.classList.add('hidden'); });
+    $('v-' + v).classList.remove('hidden');
+    [].forEach.call(document.querySelectorAll('nav button'), function (b) { b.classList.toggle('on', b.dataset.v === v); });
+    window.scrollTo(0, 0);
+  }
+  [].forEach.call(document.querySelectorAll('nav button'), function (b) { b.onclick = function () { ver(b.dataset.v); if (b.dataset.v === 'inicio') cargar(true); }; });
+
+  function mostrarSetup() {
+    ['inicio', 'registrar', 'revisar', 'saldos'].forEach(function (v) { $('v-' + v).classList.add('hidden'); });
+    $('nav').classList.add('hidden'); $('setup').classList.remove('hidden');
+    $('sUrl').value = cfg.url || '';
+  }
+  $('sGo').onclick = function () {
+    var url = $('sUrl').value.trim(), key = $('sKey').value.trim();
+    if (!/^https:\/\/script\.google\.com\/macros\/s\/[\w-]+\/exec$/.test(url)) return toast('La URL debe terminar en /exec');
+    if (!key) return toast('Falta la clave');
+    cfg = { url: url, key: key }; save();
+    $('setup').classList.add('hidden'); arrancar();
+  };
+  $('logout').onclick = function (e) { e.preventDefault(); cfg = {}; save(); data = null; mostrarSetup(); };
+
+  function arrancar() { $('nav').classList.remove('hidden'); ver('inicio'); cargar(); }
+  if (cfg.url && cfg.key) arrancar(); else mostrarSetup();
+  document.addEventListener('visibilitychange', function () { if (!document.hidden && cfg.key) cargar(true); });
+})();
+</script>
+</body>
+</html>
