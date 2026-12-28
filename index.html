@@ -69,7 +69,7 @@
   .pend select { grid-column: 1 / -1; background: var(--fill); padding: 10px 12px; }
   nav { position: fixed; left: 0; right: 0; bottom: 0; display: flex; justify-content: center; background: color-mix(in srgb, var(--card) 88%, transparent);
     backdrop-filter: blur(20px); -webkit-backdrop-filter: blur(20px); border-top: 0.5px solid var(--line); padding-bottom: env(safe-area-inset-bottom); }
-  nav button { flex: 1; max-width: 130px; border: 0; background: none; color: var(--gray); font: inherit; font-size: 11px; padding: 8px 0 6px; display: flex; flex-direction: column; align-items: center; gap: 2px; }
+  nav button { flex: 1; max-width: 110px; border: 0; background: none; color: var(--gray); font: inherit; font-size: 11px; padding: 8px 0 6px; display: flex; flex-direction: column; align-items: center; gap: 2px; }
   nav button.on { color: var(--blue); }
   nav svg { width: 26px; height: 26px; }
   .badge { background: var(--red); color: #fff; border-radius: 10px; font-size: 11px; padding: 0 6px; margin-left: 4px; }
@@ -159,6 +159,31 @@
     <div id="pendientes"></div>
   </section>
 
+  <section id="v-pareja" class="view hidden">
+    <h1 id="pTitulo">Cuentas compartidas</h1>
+    <div class="card">
+      <div class="label" id="pLabel">—</div>
+      <div class="hero" id="pMonto">—</div>
+      <div class="sub" id="pDetalle"></div>
+      <button class="main" id="pSaldar">Ya transferí: saldar cuentas</button>
+    </div>
+    <label for="pPct">Parte que le corresponde a la otra persona</label>
+    <div class="chips" id="pPct"><button type="button" class="chip on" data-p="50">50%</button><button type="button" class="chip" data-p="100">100%</button><button type="button" class="chip" data-p="30">30%</button><button type="button" class="chip" data-p="70">70%</button></div>
+    <h2 id="pElla">Pagó ella</h2>
+    <div class="card">
+      <label for="eMonto" style="margin-top:0">Monto total</label><input id="eMonto" class="money" inputmode="numeric" placeholder="$0" style="background:var(--fill)">
+      <label for="eDesc">Descripción</label><input id="eDesc" maxlength="100" placeholder="Ej: Lider, cena, farmacia" style="background:var(--fill)">
+      <label for="eCat">Categoría</label><select id="eCat" style="background:var(--fill)"></select>
+      <button class="main" id="eGo">Agregar gasto</button>
+      <div id="eLista" style="margin-top:12px"></div>
+    </div>
+    <h2>Pagué yo (compartido)</h2>
+    <div class="card" id="yLista"></div>
+    <h2>Marcar mis gastos como compartidos</h2>
+    <p class="muted">Tus movimientos de los últimos 45 días. Toca "Compartir" para sumarlo a tu bolsa con la parte elegida arriba.</p>
+    <div class="card" id="rLista"></div>
+  </section>
+
   <section id="v-saldos" class="view hidden">
     <h1>Saldos</h1>
     <h2 style="margin-top:0">Ahora, según los correos</h2>
@@ -180,6 +205,7 @@
   <button data-v="inicio" class="on"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="2.5" y="6" width="19" height="13" rx="3"/><path d="M2.5 10h19M16 14.5h2"/></svg>Inicio</button>
   <button data-v="registrar"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><circle cx="12" cy="12" r="9.5"/><path d="M12 7.5v9M7.5 12h9"/></svg>Registrar</button>
   <button data-v="revisar"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 6h16M4 12h10M4 18h7"/><circle cx="18" cy="17" r="3"/></svg><span>Revisar<span class="badge hidden" id="nBadge"></span></span></button>
+  <button data-v="pareja"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="8.5" cy="8" r="3.2"/><circle cx="16.5" cy="9" r="2.6"/><path d="M2.5 19c.6-3.2 3-5 6-5s5.4 1.8 6 5M14.5 14.2c.6-.2 1.3-.3 2-.3 2.4 0 4.3 1.5 4.8 4.1"/></svg><span id="nPareja">Pareja</span></button>
   <button data-v="saldos"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 10l9-6 9 6M5 10v8M9.5 10v8M14.5 10v8M19 10v8M3 20h18"/></svg>Saldos</button>
 </nav>
 <div class="toast" id="toast"></div>
@@ -198,7 +224,7 @@
 
   // Auto-actualización: el ícono de la pantalla de inicio guarda su propia copia de la página.
   // Al abrir, compara esta versión con la publicada en GitHub y, si cambió, recarga sin caché.
-  var VERSION = '2026-12-28.1';
+  var VERSION = '2026-12-28.2';
   function revisarVersion() {
     fetch('index.html?nocache=' + Date.now(), { cache: 'no-store' }).then(function (r) { return r.text(); }).then(function (t) {
       var m = t.match(/var VERSION = '([^']+)'/);
@@ -216,7 +242,7 @@
   var esc = function (s) { return String(s).replace(/[&<>"']/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]; }); };
 
   // Formato de monto mientras se escribe
-  ['simIn', 'rMonto', 'bCuenta', 'bLinea', 'bVisa', 'bCmr'].forEach(function (id) {
+  ['simIn', 'rMonto', 'eMonto', 'bCuenta', 'bLinea', 'bVisa', 'bCmr'].forEach(function (id) {
     $(id).addEventListener('input', function (e) { var n = num(e.target.value); e.target.value = n ? money(n) : ''; if (id === 'simIn') sim(); });
   });
 
@@ -257,6 +283,7 @@
     }).join('') + '<div class="row"><span class="label">Deuda total · libre de deuda en ' + esc(d.libre_de_deuda || '—') + '</span><b>' + money(d.deuda_total) + '</b></div>';
     $('act').textContent = 'Saldos del banco al ' + (d.saldos_fecha || '—') + ' · actualizado ' + (d.generado || '');
     planVsReal(d);
+    pareja(d);
     sim();
     // Revisar
     var lista = d.sin_categoria_lista || [];
@@ -352,6 +379,54 @@
     if (data) dibujar((data.curvas || {})[resol]);
   });
 
+  // ---------- Cuentas compartidas ----------
+  var pct = 50, saldarArmado = false;
+  function pareja(d) {
+    var nom = d.pareja || 'Pareja', t = Number(d.comp_transferir) || 0;
+    $('nPareja').textContent = nom; $('pTitulo').textContent = 'Cuentas con ' + nom; $('pElla').textContent = 'Pagó ' + nom;
+    $('pLabel').textContent = t > 0 ? 'Le transfieres a ' + nom : t < 0 ? nom + ' te debe' : 'Cuentas al día';
+    $('pMonto').textContent = money(Math.abs(t)); $('pMonto').className = 'hero ' + (t > 0 ? 'rojo' : t < 0 ? 'verde' : '');
+    $('pDetalle').textContent = 'Le debes ' + money(d.comp_le_debo) + ' (sus gastos) · te debe ' + money(d.comp_me_debe) + ' (tus gastos)';
+    $('pSaldar').disabled = !(d.comp_yo || []).length && !(d.comp_ella || []).length;
+    var item = function (c, quien) {
+      return '<div class="row"><span>' + esc(c.desc) + '<br><span class="sub">' + esc(c.fecha) + ' · ' + money(c.total) + ' · ' + c.pct + '%</span></span>' +
+        '<span style="display:flex;align-items:center;gap:10px"><b>' + money(c.debe) + '</b><button class="chip" data-quitar="' + esc(c.id) + '" aria-label="Quitar">✕</button></span></div>';
+    };
+    $('eLista').innerHTML = (d.comp_ella || []).map(item).join('') || '<p class="sub">Sin gastos pendientes.</p>';
+    $('yLista').innerHTML = (d.comp_yo || []).map(item).join('') || '<p class="sub">Aún no marcas gastos tuyos como compartidos.</p>';
+    $('rLista').innerHTML = (d.comp_recientes || []).map(function (r) {
+      var btn = r.estado === 'Pendiente' ? '<button class="chip on" data-desc-mov="' + esc(r.mov) + '">Compartido ✓</button>'
+        : r.estado === 'Saldado' ? '<span class="sub">Saldado</span>' : '<button class="chip" data-mov="' + esc(r.mov) + '">Compartir</button>';
+      return '<div class="row"><span>' + esc(r.desc) + '<br><span class="sub">' + esc(r.fecha) + ' · ' + esc(r.medio) + ' · ' + esc(r.cat) + '</span></span>' +
+        '<span style="display:flex;align-items:center;gap:10px"><b>' + money(r.monto) + '</b>' + btn + '</span></div>';
+    }).join('') || '<p class="sub">No hay movimientos recientes.</p>';
+    if ($('eCat').options.length < 2) $('eCat').innerHTML = (d.categorias || []).map(function (c) { return '<option' + (c === 'Alimentacion' ? ' selected' : '') + '>' + esc(c) + '</option>'; }).join('');
+  }
+  function accion(body, ok) {
+    return api(body).then(function (r) { if (r.error) throw new Error(r.error); toast(ok); return cargar(true); }).catch(function (e) { toast(e.message); });
+  }
+  $('pPct').addEventListener('click', function (e) {
+    var b = e.target.closest('button'); if (!b) return; pct = Number(b.dataset.p);
+    [].forEach.call($('pPct').children, function (c) { c.classList.toggle('on', c === b); });
+  });
+  $('v-pareja').addEventListener('click', function (e) {
+    var b = e.target.closest('button'); if (!b) return;
+    if (b.dataset.mov) { b.disabled = true; accion({ accion: 'compartir', mov: b.dataset.mov, pct: pct }, 'Agregado a tu bolsa (' + pct + '%)'); }
+    else if (b.dataset.descMov) { b.disabled = true; accion({ accion: 'descompartir', mov: b.dataset.descMov }, 'Quitado de tu bolsa'); }
+    else if (b.dataset.quitar) { b.disabled = true; accion({ accion: 'descompartir', id: b.dataset.quitar }, 'Quitado'); }
+  });
+  $('eGo').onclick = function () {
+    var body = { accion: 'gastoPareja', monto: num($('eMonto').value), desc: $('eDesc').value.trim(), categoria: $('eCat').value, pct: pct };
+    if (!body.monto) return toast('Falta el monto'); if (!body.desc) return toast('Falta la descripción');
+    $('eGo').disabled = true;
+    accion(body, 'Gasto agregado').then(function () { $('eMonto').value = ''; $('eDesc').value = ''; $('eGo').disabled = false; });
+  };
+  $('pSaldar').onclick = function () {
+    if (!saldarArmado) { saldarArmado = true; $('pSaldar').textContent = 'Toca de nuevo para confirmar'; setTimeout(function () { saldarArmado = false; $('pSaldar').textContent = 'Ya transferí: saldar cuentas'; }, 4000); return; }
+    saldarArmado = false; $('pSaldar').disabled = true; $('pSaldar').textContent = 'Ya transferí: saldar cuentas';
+    accion({ accion: 'saldar' }, 'Cuentas saldadas');
+  };
+
   function sim() {
     if (!data) return;
     var x = num($('simIn').value), q = Number(data.plata_propia) - x;
@@ -406,7 +481,7 @@
   [].forEach.call(document.querySelectorAll('nav button'), function (b) { b.onclick = function () { ver(b.dataset.v); if (b.dataset.v === 'inicio') cargar(true); }; });
 
   function mostrarSetup() {
-    ['inicio', 'registrar', 'revisar', 'saldos'].forEach(function (v) { $('v-' + v).classList.add('hidden'); });
+    ['inicio', 'registrar', 'revisar', 'pareja', 'saldos'].forEach(function (v) { $('v-' + v).classList.add('hidden'); });
     $('nav').classList.add('hidden'); $('setup').classList.remove('hidden');
     $('sUrl').value = cfg.url || '';
   }
