@@ -10,6 +10,7 @@
 <meta name="theme-color" content="#F2F2F7" media="(prefers-color-scheme: light)">
 <meta name="theme-color" content="#000000" media="(prefers-color-scheme: dark)">
 <meta name="robots" content="noindex, nofollow">
+<meta http-equiv="Cache-Control" content="no-cache">
 <link rel="apple-touch-icon" href="icon.png">
 <title>Mi plata</title>
 <script>
@@ -194,6 +195,18 @@
   }
 
   var $ = function (id) { return document.getElementById(id); };
+
+  // Auto-actualización: el ícono de la pantalla de inicio guarda su propia copia de la página.
+  // Al abrir, compara esta versión con la publicada en GitHub y, si cambió, recarga sin caché.
+  var VERSION = '2026-12-28.1';
+  function revisarVersion() {
+    fetch('index.html?nocache=' + Date.now(), { cache: 'no-store' }).then(function (r) { return r.text(); }).then(function (t) {
+      var m = t.match(/var VERSION = '([^']+)'/);
+      if (m && m[1] !== VERSION) location.replace(location.pathname + '?v=' + encodeURIComponent(m[1]));
+    }).catch(function () {});
+  }
+  revisarVersion();
+  document.addEventListener('visibilitychange', function () { if (!document.hidden) revisarVersion(); });
   var KEY = 'miplata.v1', cfg = {}, data = null;
   try { cfg = JSON.parse(localStorage.getItem(KEY) || '{}'); } catch (e) { cfg = {}; }
   var save = function () { try { localStorage.setItem(KEY, JSON.stringify(cfg)); } catch (e) {} };
