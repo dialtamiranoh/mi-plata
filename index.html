@@ -77,6 +77,9 @@
     padding: 10px 16px; border-radius: 12px; font-size: 15px; opacity: 0; transition: opacity .2s; pointer-events: none; max-width: 90%; text-align: center; }
   .toast.show { opacity: 1; }
   .hidden { display: none !important; }
+  .titulo { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+  .planilla { display: inline-flex; align-items: center; gap: 6px; padding: 8px 14px; border-radius: 18px; background: var(--card); color: var(--blue); font-size: 15px; font-weight: 600; text-decoration: none; }
+  .planilla svg { width: 20px; height: 20px; }
   a { color: var(--blue); }
   .sub { color: var(--gray); font-size: 13px; }
   .leyenda { display: flex; gap: 16px; font-size: 13px; color: var(--gray); margin-top: 4px; }
@@ -114,7 +117,7 @@
   </section>
 
   <section id="v-inicio" class="view hidden">
-    <h1>Mi plata</h1>
+    <div class="titulo"><h1>Mi plata</h1><a id="abrirPlanilla" class="planilla hidden" target="_blank" rel="noopener" aria-label="Abrir planilla"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3.5" y="3.5" width="17" height="17" rx="3"/><path d="M3.5 9h17M3.5 14.5h17M9.5 9v11.5"/></svg>Planilla</a></div>
     <div class="card">
       <div class="label">Plata propia</div>
       <div class="hero" id="propia">—</div>
@@ -197,6 +200,7 @@
     <label for="bVisaUsd">Visa Banco de Chile internacional: por pagar (US$)</label><input id="bVisaUsd" inputmode="decimal" placeholder="US$0">
     <label for="bCmr">CMR Falabella: por pagar</label><input id="bCmr" inputmode="numeric">
     <button class="main" id="bGo">Guardar saldos del banco</button>
+    <p class="muted hidden"><a id="linkPlanilla" target="_blank" rel="noopener">Abrir la planilla para editarla</a></p>
     <p class="muted"><a href="#" id="logout">Desconectar este teléfono</a></p>
   </section>
 </main>
@@ -224,7 +228,7 @@
 
   // Auto-actualización: el ícono de la pantalla de inicio guarda su propia copia de la página.
   // Al abrir, compara esta versión con la publicada en GitHub y, si cambió, recarga sin caché.
-  var VERSION = '2026-12-28.3';
+  var VERSION = '2026-12-28.4';
   function revisarVersion() {
     fetch('index.html?nocache=' + Date.now(), { cache: 'no-store' }).then(function (r) { return r.text(); }).then(function (t) {
       var m = t.match(/var VERSION = '([^']+)'/);
@@ -284,6 +288,10 @@
     $('act').textContent = 'Saldos del banco al ' + (d.saldos_fecha || '—') + ' · actualizado ' + (d.generado || '');
     planVsReal(d);
     pareja(d);
+    if (/^https:\/\/docs\.google\.com\/spreadsheets\//.test(d.url_planilla || '')) {
+      $('abrirPlanilla').href = d.url_planilla; $('abrirPlanilla').classList.remove('hidden');
+      $('linkPlanilla').href = d.url_planilla; $('linkPlanilla').parentNode.classList.remove('hidden');
+    }
     sim();
     // Revisar
     var lista = d.sin_categoria_lista || [];
