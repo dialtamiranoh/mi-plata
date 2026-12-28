@@ -77,6 +77,18 @@
   .toast.show { opacity: 1; }
   .hidden { display: none !important; }
   a { color: var(--blue); }
+  .sub { color: var(--gray); font-size: 13px; }
+  .leyenda { display: flex; gap: 16px; font-size: 13px; color: var(--gray); margin-top: 4px; }
+  .ln { display: inline-block; width: 16px; height: 3px; border-radius: 2px; margin-right: 6px; vertical-align: middle; }
+  .ln.real { background: var(--blue); } .ln.plan { background: var(--gray); opacity: .6; }
+  .cat { padding: 10px 0; border-top: 0.5px solid var(--line); }
+  .cat:first-child { border-top: 0; padding-top: 0; }
+  .cat .top { display: flex; justify-content: space-between; gap: 8px; font-size: 15px; }
+  .cat .top b { font-variant-numeric: tabular-nums; white-space: nowrap; }
+  .track { position: relative; height: 8px; border-radius: 4px; background: var(--fill); margin-top: 6px; overflow: hidden; }
+  .track .fill { position: absolute; left: 0; top: 0; bottom: 0; border-radius: 4px; }
+  .track .mark { position: absolute; top: -2px; bottom: -2px; width: 2px; background: var(--ink); opacity: .55; }
+  svg text { font: 11px -apple-system, sans-serif; fill: var(--gray); }
 </style>
 </head>
 <body>
@@ -108,7 +120,15 @@
       <input id="simIn" class="money" inputmode="numeric" placeholder="$0">
       <div class="sem" id="simOut" style="margin-top:10px"></div>
     </div>
-    <div class="card" id="detalle"></div>
+    <h2>Por pagar</h2>
+    <div class="card" id="porPagar"></div>
+    <h2 id="pvTitulo">Este mes vs plan</h2>
+    <div class="card">
+      <div class="label">Gasto del día a día (salidas, compras, efectivo, transporte)</div>
+      <div id="chart"></div>
+      <div class="leyenda"><span><i class="ln real"></i>Real</span><span><i class="ln plan"></i>Plan</span></div>
+    </div>
+    <div class="card" id="cats"></div>
     <p class="muted" id="act"></p>
   </section>
 
@@ -138,10 +158,11 @@
     <p class="muted" id="bFecha"></p>
     <h2>Corregir con lo que dice el banco</h2>
     <p class="muted">Hazlo cuando llegue el sueldo o pagues una tarjeta. Al guardar, las compras con tarjeta por pagar vuelven a cero, así que no lo hagas antes de pagarlas. Deja en blanco lo que no quieras cambiar.</p>
-    <label for="bCuenta">Cuenta corriente disponible</label><input id="bCuenta" inputmode="numeric">
-    <label for="bLinea">Línea de crédito disponible</label><input id="bLinea" inputmode="numeric">
-    <label for="bVisa">Cupo disponible Visa</label><input id="bVisa" inputmode="numeric">
-    <label for="bCmr">Cupo disponible CMR</label><input id="bCmr" inputmode="numeric">
+    <label for="bCuenta">Cuenta corriente: saldo disponible</label><input id="bCuenta" inputmode="numeric">
+    <label for="bLinea">Línea de crédito: usado (por pagar)</label><input id="bLinea" inputmode="numeric">
+    <label for="bVisa">Visa Banco de Chile nacional: por pagar</label><input id="bVisa" inputmode="numeric">
+    <label for="bVisaUsd">Visa Banco de Chile internacional: por pagar (US$)</label><input id="bVisaUsd" inputmode="decimal" placeholder="US$0">
+    <label for="bCmr">CMR Falabella: por pagar</label><input id="bCmr" inputmode="numeric">
     <button class="main" id="bGo">Guardar saldos del banco</button>
     <p class="muted"><a href="#" id="logout">Desconectar este teléfono</a></p>
   </section>
@@ -204,17 +225,18 @@
       : sem === 'ambar' ? 'Gastas más rápido que el plan' : 'Vas dentro del plan';
     $('sem').className = 'sem ' + sem;
     $('sem').innerHTML = '<span class="dot" style="background:currentColor"></span><span>' + esc(motivo) + '</span>';
-    var filas = [
-      ['En cuenta corriente', money(d.cuenta)],
-      ['Compras con tarjeta por pagar', money(d.compras_tarjeta)],
-      ['Crédito disponible (prestado)', money(d.credito_disponible)],
-      ['Queda del presupuesto del mes', money(d.libre)],
-      ['Abonos de ' + esc(d.abono_mes || 'este mes') + ' (plan)', money(Number(d.abono_cmr) + Number(d.abono_visa) + Number(d.abono_linea))],
-      ['Deuda total', money(d.deuda_total)],
-      ['Libre de deuda', esc(d.libre_de_deuda || '—')]
+    var usd = function (v) { return 'US$' + (Number(v) || 0).toLocaleString('es-CL', { minimumFractionDigits: 2, maximumFractionDigits: 2 }); };
+    var deudas = [
+      ['Visa nacional', money(d.visa_nac_por_pagar), 'Cupo disponible ' + money(d.visa_disponible)],
+      ['Visa internacional', usd(d.visa_int_por_pagar_usd), 'En dólares · se actualiza con el banco'],
+      ['CMR Falabella', money(d.cmr_por_pagar), 'Cupo disponible ' + money(d.cmr_disponible)],
+      ['Línea de crédito', money(d.linea_por_pagar), 'Disponible ' + money(d.linea)]
     ];
-    $('detalle').innerHTML = filas.map(function (f) { return '<div class="row"><span class="label">' + f[0] + '</span><b>' + f[1] + '</b></div>'; }).join('');
+    $('porPagar').innerHTML = deudas.map(function (f) {
+      return '<div class="row"><span>' + f[0] + '<br><span class="sub">' + f[2] + '</span></span><b>' + f[1] + '</b></div>';
+    }).join('') + '<div class="row"><span class="label">Deuda total · libre de deuda en ' + esc(d.libre_de_deuda || '—') + '</span><b>' + money(d.deuda_total) + '</b></div>';
     $('act').textContent = 'Saldos del banco al ' + (d.saldos_fecha || '—') + ' · actualizado ' + (d.generado || '');
+    planVsReal(d);
     sim();
     // Revisar
     var lista = d.sin_categoria_lista || [];
@@ -235,10 +257,39 @@
       });
     }
     // Saldos: lo estimado ahora con los correos (lo anotado en el banco menos lo que ha llegado por correo desde entonces)
-    var est = [['Cuenta corriente', d.cuenta], ['Línea de crédito', d.linea], ['Cupo Visa', d.visa_disponible], ['Cupo CMR', d.cmr_disponible]];
-    $('estimado').innerHTML = est.map(function (f) { return '<div class="row"><span class="label">' + f[0] + '</span><b>' + money(f[1]) + '</b></div>'; }).join('');
-    [['bCuenta', d.cuenta], ['bLinea', d.linea], ['bVisa', d.visa_disponible], ['bCmr', d.cmr_disponible]].forEach(function (x) { $(x[0]).placeholder = money(x[1]); });
+    var est = [['Cuenta corriente (saldo)', money(d.cuenta)], ['Línea por pagar', money(d.linea_por_pagar)], ['Visa nacional por pagar', money(d.visa_nac_por_pagar)],
+      ['Visa internacional por pagar', usd(d.visa_int_por_pagar_usd)], ['CMR por pagar', money(d.cmr_por_pagar)]];
+    $('estimado').innerHTML = est.map(function (f) { return '<div class="row"><span class="label">' + f[0] + '</span><b>' + f[1] + '</b></div>'; }).join('');
+    [['bCuenta', money(d.cuenta)], ['bLinea', money(d.linea_por_pagar)], ['bVisa', money(d.visa_nac_por_pagar)], ['bVisaUsd', usd(d.visa_int_por_pagar_usd)], ['bCmr', money(d.cmr_por_pagar)]]
+      .forEach(function (x) { $(x[0]).placeholder = x[1]; });
     $('bFecha').textContent = 'Partiendo de lo que anotaste el ' + (d.saldos_fecha || '—') + ', menos los movimientos que llegaron por correo.';
+  }
+
+  function planVsReal(d) {
+    var nombre = d.ciclo_nombre ? d.ciclo_nombre.charAt(0).toUpperCase() + d.ciclo_nombre.slice(1) : 'Este mes';
+    $('pvTitulo').textContent = nombre + ' vs plan';
+    var A = d.variable_acumulado || [], N = Number(d.variable_dias) || 30, P = Number(d.variable_plan) || 0;
+    var W = 320, H = 150, L = 4, R = 4, T = 14, B = 22, hoy = A.length, real = A.length ? A[A.length - 1] : 0, planHoy = P * hoy / N;
+    var max = Math.max(P, real, 1) * 1.1, x = function (i) { return L + (W - L - R) * i / N; }, y = function (v) { return T + (H - T - B) * (1 - v / max); };
+    var pts = A.map(function (v, i) { return x(i + 1).toFixed(1) + ',' + y(v).toFixed(1); });
+    var color = real > planHoy ? 'var(--red)' : 'var(--blue)';
+    $('chart').innerHTML = '<svg viewBox="0 0 ' + W + ' ' + H + '" width="100%" role="img" aria-label="Gasto real ' + money(real) + ' contra plan ' + money(Math.round(planHoy)) + ' a hoy">' +
+      '<line x1="' + x(0) + '" y1="' + y(0) + '" x2="' + x(N) + '" y2="' + y(P) + '" stroke="var(--gray)" stroke-opacity=".6" stroke-width="2" stroke-dasharray="5 5"/>' +
+      '<line x1="' + x(0) + '" y1="' + y(0) + '" x2="' + x(N) + '" y2="' + y(0) + '" stroke="var(--line)"/>' +
+      (pts.length ? '<polyline fill="none" stroke="' + color + '" stroke-width="3" stroke-linejoin="round" stroke-linecap="round" points="' + x(0) + ',' + y(0) + ' ' + pts.join(' ') + '"/>' +
+        '<circle cx="' + x(hoy) + '" cy="' + y(real) + '" r="5" fill="' + color + '"/>' : '') +
+      '<text x="' + x(0) + '" y="' + (H - 6) + '">Día 1</text><text x="' + x(N) + '" y="' + (H - 6) + '" text-anchor="end">Día ' + N + '</text>' +
+      '<text x="' + x(N) + '" y="' + (y(P) - 4) + '" text-anchor="end">Plan ' + money(P) + '</text></svg>' +
+      '<div class="sem ' + (real > planHoy ? 'rojo' : 'verde') + '" style="margin-top:6px"><span class="dot" style="background:currentColor"></span><span>' +
+      'Llevas ' + money(real) + '; a esta altura el plan permite ' + money(Math.round(planHoy)) + '</span></div>';
+    var cats = (d.plan_categorias || []).slice().sort(function (a, b) { return (b.gastado - b.plan) - (a.gastado - a.plan); });
+    $('cats').innerHTML = '<div class="label" style="margin-bottom:8px">Por categoría: gastado contra plan del mes (la raya es el plan)</div>' + cats.map(function (c) {
+      var over = c.gastado > c.plan, base = Math.max(c.plan, c.gastado, 1), w = Math.min(100, c.gastado / base * 100), mk = c.plan / base * 100;
+      var col = !c.plan ? 'var(--orange)' : over ? 'var(--red)' : 'var(--green)';
+      var txt = money(c.gastado) + (c.plan ? ' de ' + money(c.plan) : ' · sin plan');
+      return '<div class="cat"><div class="top"><span>' + esc(c.cat) + (over && c.plan ? ' <span class="rojo">+' + money(c.gastado - c.plan) + '</span>' : '') + '</span><b>' + txt + '</b></div>' +
+        '<div class="track"><div class="fill" style="width:' + w.toFixed(1) + '%;background:' + col + '"></div>' + (c.plan ? '<div class="mark" style="left:calc(' + mk.toFixed(1) + '% - 1px)"></div>' : '') + '</div></div>';
+    }).join('');
   }
 
   function sim() {
@@ -275,13 +326,14 @@
   $('bGo').onclick = function () {
     // En blanco = se mantiene lo estimado ahora
     var val = function (id, actual) { return $(id).value.trim() === '' ? Math.round(Number(actual) || 0) : num($(id).value); };
-    var body = { accion: 'saldos', cuenta: val('bCuenta', data && data.cuenta), linea: val('bLinea', data && data.linea),
-      visa: val('bVisa', data && data.visa_disponible), cmr: val('bCmr', data && data.cmr_disponible) };
+    var usdVal = function () { var t = $('bVisaUsd').value.trim(); return t === '' ? Number(data && data.visa_int_por_pagar_usd) || 0 : Number(t.replace(/[^\d,.]/g, '').replace(/\./g, '').replace(',', '.')) || 0; };
+    var body = { accion: 'saldos', cuenta: val('bCuenta', data && data.cuenta), linea: val('bLinea', data && data.linea_por_pagar),
+      visa: val('bVisa', data && data.visa_nac_por_pagar), visaUsd: usdVal(), cmr: val('bCmr', data && data.cmr_por_pagar) };
     if (!data) return toast('Espera a que carguen los datos');
     $('bGo').disabled = true;
     api(body).then(function (r) {
       if (r.error) throw new Error(r.error);
-      toast('Saldos guardados'); ['bCuenta', 'bLinea', 'bVisa', 'bCmr'].forEach(function (id) { $(id).value = ''; }); return cargar(true);
+      toast('Saldos guardados'); ['bCuenta', 'bLinea', 'bVisa', 'bVisaUsd', 'bCmr'].forEach(function (id) { $(id).value = ''; }); return cargar(true);
     }).catch(function (e) { toast(e.message); }).then(function () { $('bGo').disabled = false; });
   };
 
