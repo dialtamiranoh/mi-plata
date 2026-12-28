@@ -80,7 +80,11 @@
   .sub { color: var(--gray); font-size: 13px; }
   .leyenda { display: flex; gap: 16px; font-size: 13px; color: var(--gray); margin-top: 4px; }
   .ln { display: inline-block; width: 16px; height: 3px; border-radius: 2px; margin-right: 6px; vertical-align: middle; }
-  .ln.real { background: var(--blue); } .ln.plan { background: var(--gray); opacity: .6; }
+  .ln.real { background: var(--blue); } .ln.plan { background: var(--gray); opacity: .7; } .ln.proy { background: var(--orange); }
+  .seg { display: flex; background: var(--fill); border-radius: 9px; padding: 2px; margin: 14px 0 10px; }
+  .seg button { flex: 1; border: 0; background: none; font: inherit; font-size: 14px; padding: 7px 0; border-radius: 7px; color: var(--ink); }
+  .seg button.on { background: var(--card); font-weight: 600; box-shadow: 0 1px 3px rgba(0,0,0,.12); }
+  .meta-fecha { font-size: 22px; font-weight: 700; margin: 2px 0 6px; }
   .cat { padding: 10px 0; border-top: 0.5px solid var(--line); }
   .cat:first-child { border-top: 0; padding-top: 0; }
   .cat .top { display: flex; justify-content: space-between; gap: 8px; font-size: 15px; }
@@ -122,12 +126,15 @@
     </div>
     <h2>Por pagar</h2>
     <div class="card" id="porPagar"></div>
-    <h2 id="pvTitulo">Este mes vs plan</h2>
+    <h2>Plan para salir de deudas</h2>
     <div class="card">
-      <div class="label">Gasto del día a día (salidas, compras, efectivo, transporte)</div>
+      <div id="meta"></div>
+      <div class="seg" id="seg"><button data-r="dia">Día</button><button data-r="mes" class="on">Mes</button><button data-r="anio">Año</button></div>
+      <div class="leyenda"><span><i class="ln plan"></i>Plan</span><span><i class="ln real"></i>Real</span><span><i class="ln proy"></i>Si sigues así</span></div>
       <div id="chart"></div>
-      <div class="leyenda"><span><i class="ln real"></i>Real</span><span><i class="ln plan"></i>Plan</span></div>
+      <p class="sub" id="chartNota"></p>
     </div>
+    <h2 id="catTitulo">Dónde te desvías este mes</h2>
     <div class="card" id="cats"></div>
     <p class="muted" id="act"></p>
   </section>
@@ -265,25 +272,23 @@
     $('bFecha').textContent = 'Partiendo de lo que anotaste el ' + (d.saldos_fecha || '—') + ', menos los movimientos que llegaron por correo.';
   }
 
+  var resol = 'mes';
+  function corto(v) { v = Number(v) || 0; return v >= 1e6 ? '$' + (v / 1e6).toLocaleString('es-CL', { maximumFractionDigits: 1 }) + 'M' : v >= 1e3 ? '$' + Math.round(v / 1e3) + 'k' : '$' + Math.round(v); }
+
   function planVsReal(d) {
-    var nombre = d.ciclo_nombre ? d.ciclo_nombre.charAt(0).toUpperCase() + d.ciclo_nombre.slice(1) : 'Este mes';
-    $('pvTitulo').textContent = nombre + ' vs plan';
-    var A = d.variable_acumulado || [], N = Number(d.variable_dias) || 30, P = Number(d.variable_plan) || 0;
-    var W = 320, H = 150, L = 4, R = 4, T = 14, B = 22, hoy = A.length, real = A.length ? A[A.length - 1] : 0, planHoy = P * hoy / N;
-    var max = Math.max(P, real, 1) * 1.1, x = function (i) { return L + (W - L - R) * i / N; }, y = function (v) { return T + (H - T - B) * (1 - v / max); };
-    var pts = A.map(function (v, i) { return x(i + 1).toFixed(1) + ',' + y(v).toFixed(1); });
-    var color = real > planHoy ? 'var(--red)' : 'var(--blue)';
-    $('chart').innerHTML = '<svg viewBox="0 0 ' + W + ' ' + H + '" width="100%" role="img" aria-label="Gasto real ' + money(real) + ' contra plan ' + money(Math.round(planHoy)) + ' a hoy">' +
-      '<line x1="' + x(0) + '" y1="' + y(0) + '" x2="' + x(N) + '" y2="' + y(P) + '" stroke="var(--gray)" stroke-opacity=".6" stroke-width="2" stroke-dasharray="5 5"/>' +
-      '<line x1="' + x(0) + '" y1="' + y(0) + '" x2="' + x(N) + '" y2="' + y(0) + '" stroke="var(--line)"/>' +
-      (pts.length ? '<polyline fill="none" stroke="' + color + '" stroke-width="3" stroke-linejoin="round" stroke-linecap="round" points="' + x(0) + ',' + y(0) + ' ' + pts.join(' ') + '"/>' +
-        '<circle cx="' + x(hoy) + '" cy="' + y(real) + '" r="5" fill="' + color + '"/>' : '') +
-      '<text x="' + x(0) + '" y="' + (H - 6) + '">Día 1</text><text x="' + x(N) + '" y="' + (H - 6) + '" text-anchor="end">Día ' + N + '</text>' +
-      '<text x="' + x(N) + '" y="' + (y(P) - 4) + '" text-anchor="end">Plan ' + money(P) + '</text></svg>' +
-      '<div class="sem ' + (real > planHoy ? 'rojo' : 'verde') + '" style="margin-top:6px"><span class="dot" style="background:currentColor"></span><span>' +
-      'Llevas ' + money(real) + '; a esta altura el plan permite ' + money(Math.round(planHoy)) + '</span></div>';
+    var m = d.meta || {};
+    var atraso = m.atraso_meses, ok = atraso != null && atraso <= 0;
+    var txtAtraso = atraso == null ? 'a este ritmo la deuda no baja' : atraso > 0 ? atraso + (atraso === 1 ? ' mes de atraso' : ' meses de atraso') : atraso < 0 ? (-atraso) + (atraso === -1 ? ' mes antes' : ' meses antes') : 'a tiempo';
+    $('meta').innerHTML = '<div class="label">Meta: libre de deudas en ' + esc(m.fin_plan || '—') + '</div>' +
+      '<div class="meta-fecha ' + (ok ? 'verde' : 'rojo') + '">Si sigues así: ' + esc(m.fin_proy || '—') + '</div>' +
+      '<div class="sem ' + (ok ? 'verde' : 'rojo') + '"><span class="dot" style="background:currentColor"></span><span>' + esc(txtAtraso) + '</span></div>' +
+      '<div class="row" style="margin-top:8px"><span class="label">Gasto de vida este mes (proyectado)</span><b>' + money(m.vida_real) + '</b></div>' +
+      '<div class="row"><span class="label">Gasto de vida que permite el plan</span><b>' + money(m.vida_plan) + '</b></div>' +
+      '<div class="row"><span class="label">Deuda hoy · según el plan</span><b>' + money(m.deuda_hoy) + ' · ' + money(m.deuda_plan_hoy) + '</b></div>';
+    dibujar((d.curvas || {})[resol]);
     var cats = (d.plan_categorias || []).slice().sort(function (a, b) { return (b.gastado - b.plan) - (a.gastado - a.plan); });
-    $('cats').innerHTML = '<div class="label" style="margin-bottom:8px">Por categoría: gastado contra plan del mes (la raya es el plan)</div>' + cats.map(function (c) {
+    $('catTitulo').textContent = 'Dónde te desvías en ' + (d.ciclo_nombre || 'este mes');
+    $('cats').innerHTML = '<div class="label" style="margin-bottom:8px">Gastado contra plan del mes (la raya es el plan)</div>' + cats.map(function (c) {
       var over = c.gastado > c.plan, base = Math.max(c.plan, c.gastado, 1), w = Math.min(100, c.gastado / base * 100), mk = c.plan / base * 100;
       var col = !c.plan ? 'var(--orange)' : over ? 'var(--red)' : 'var(--green)';
       var txt = money(c.gastado) + (c.plan ? ' de ' + money(c.plan) : ' · sin plan');
@@ -291,6 +296,48 @@
         '<div class="track"><div class="fill" style="width:' + w.toFixed(1) + '%;background:' + col + '"></div>' + (c.plan ? '<div class="mark" style="left:calc(' + mk.toFixed(1) + '% - 1px)"></div>' : '') + '</div></div>';
     }).join('');
   }
+
+  // Gráfico de líneas: plan (punteado), real (sólido con cuadrados), proyección (punteado naranja)
+  function dibujar(c) {
+    if (!c) { $('chart').innerHTML = ''; return; }
+    var L = c.labels || [], n = L.length, W = 340, H = 220, ml = 46, mr = 8, mt = 10, mb = 26;
+    var all = [].concat(c.plan || [], c.real || [], c.proy || []).filter(function (v) { return v != null; });
+    var maxV = Math.max.apply(null, all.concat([1])), paso = Math.pow(10, Math.floor(Math.log10(maxV))), top = Math.ceil(maxV / paso) * paso;
+    if (top / paso <= 3) paso = paso / 2;
+    var x = function (i) { return ml + (n <= 1 ? 0 : (W - ml - mr) * i / (n - 1)); }, y = function (v) { return mt + (H - mt - mb) * (1 - v / top); };
+    var g = '';
+    for (var v = 0; v <= top + 1; v += paso) g += '<line x1="' + ml + '" x2="' + (W - mr) + '" y1="' + y(v) + '" y2="' + y(v) + '" stroke="var(--line)"/><text x="' + (ml - 6) + '" y="' + (y(v) + 4) + '" text-anchor="end">' + corto(v) + '</text>';
+    var cada = Math.max(1, Math.ceil(n / 6));
+    L.forEach(function (l, i) {
+      if (!(i % cada === 0 || i === n - 1) || (i !== n - 1 && n - 1 - i < cada / 2)) return;
+      var anc = i === 0 ? 'start' : i === n - 1 ? 'end' : 'middle';
+      g += '<text x="' + (i === 0 ? x(i) - 4 : x(i)) + '" y="' + (H - 8) + '" text-anchor="' + anc + '">' + esc(l) + '</text>';
+    });
+    var linea = function (arr, color, dash, ancho) {
+      if (!arr) return ''; var seg = [], out = '', cur = [];
+      arr.forEach(function (v, i) { if (v == null) { if (cur.length) seg.push(cur); cur = []; } else cur.push(x(i).toFixed(1) + ',' + y(v).toFixed(1)); });
+      if (cur.length) seg.push(cur);
+      seg.forEach(function (p) { out += '<polyline fill="none" stroke="' + color + '" stroke-width="' + ancho + '" stroke-linejoin="round" stroke-linecap="round"' + (dash ? ' stroke-dasharray="' + dash + '"' : '') + ' points="' + p.join(' ') + '"/>'; });
+      return out;
+    };
+    var puntos = function (arr, color, cuadrado) {
+      if (!arr || n > 40) return ''; var out = '';
+      arr.forEach(function (v, i) { if (v == null) return; out += cuadrado ? '<rect x="' + (x(i) - 4) + '" y="' + (y(v) - 4) + '" width="8" height="8" fill="' + color + '"/>' : '<circle cx="' + x(i) + '" cy="' + y(v) + '" r="3.5" fill="' + color + '"/>'; });
+      return out;
+    };
+    var realPts = (c.real || []).filter(function (v) { return v != null; }).length;
+    $('chart').innerHTML = '<svg viewBox="0 0 ' + W + ' ' + H + '" width="100%" role="img" aria-label="' + esc(c.titulo) + '">' + g +
+      linea(c.plan, 'var(--gray)', '6 5', 2.5) + puntos(c.plan, 'var(--gray)') +
+      linea(c.proy, 'var(--orange)', '2 5', 3) +
+      linea(c.real, 'var(--blue)', '', 3) + puntos(c.real, 'var(--blue)', true) + '</svg>';
+    $('chartNota').textContent = resol === 'dia' ? 'La línea real se arma con una foto diaria de tu deuda; se va llenando día a día.'
+      : realPts <= 1 ? 'La línea real parte hoy: cada fin de mes se agrega un punto con tu deuda real.' : '';
+  }
+  $('seg').addEventListener('click', function (e) {
+    var b = e.target.closest('button'); if (!b) return; resol = b.dataset.r;
+    [].forEach.call($('seg').children, function (x) { x.classList.toggle('on', x === b); });
+    if (data) dibujar((data.curvas || {})[resol]);
+  });
 
   function sim() {
     if (!data) return;
