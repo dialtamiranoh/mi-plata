@@ -224,7 +224,7 @@
 
   // Auto-actualización: el ícono de la pantalla de inicio guarda su propia copia de la página.
   // Al abrir, compara esta versión con la publicada en GitHub y, si cambió, recarga sin caché.
-  var VERSION = '2026-12-28.2';
+  var VERSION = '2026-12-28.3';
   function revisarVersion() {
     fetch('index.html?nocache=' + Date.now(), { cache: 'no-store' }).then(function (r) { return r.text(); }).then(function (t) {
       var m = t.match(/var VERSION = '([^']+)'/);
@@ -386,14 +386,16 @@
     $('nPareja').textContent = nom; $('pTitulo').textContent = 'Cuentas con ' + nom; $('pElla').textContent = 'Pagó ' + nom;
     $('pLabel').textContent = t > 0 ? 'Le transfieres a ' + nom : t < 0 ? nom + ' te debe' : 'Cuentas al día';
     $('pMonto').textContent = money(Math.abs(t)); $('pMonto').className = 'hero ' + (t > 0 ? 'rojo' : t < 0 ? 'verde' : '');
-    $('pDetalle').textContent = 'Le debes ' + money(d.comp_le_debo) + ' (sus gastos) · te debe ' + money(d.comp_me_debe) + ' (tus gastos)';
+    $('pDetalle').textContent = 'Tus gastos compartidos ' + money(d.comp_total_yo) + ' · los de ' + nom + ' ' + money(d.comp_total_ella) +
+      '. Cuando llegue una transferencia por este monto, queda como "Ajuste familiar" y las cuentas se saldan solas.';
     $('pSaldar').disabled = !(d.comp_yo || []).length && !(d.comp_ella || []).length;
     var item = function (c, quien) {
-      return '<div class="row"><span>' + esc(c.desc) + '<br><span class="sub">' + esc(c.fecha) + ' · ' + money(c.total) + ' · ' + c.pct + '%</span></span>' +
-        '<span style="display:flex;align-items:center;gap:10px"><b>' + money(c.debe) + '</b><button class="chip" data-quitar="' + esc(c.id) + '" aria-label="Quitar">✕</button></span></div>';
+      return '<div class="row"><span>' + esc(c.desc) + '<br><span class="sub">' + esc(c.fecha) + ' · le corresponde ' + c.pct + '% = ' + money(c.debe) + '</span></span>' +
+        '<span style="display:flex;align-items:center;gap:10px"><b>' + money(c.total) + '</b><button class="chip" data-quitar="' + esc(c.id) + '" aria-label="Quitar">✕</button></span></div>';
     };
-    $('eLista').innerHTML = (d.comp_ella || []).map(item).join('') || '<p class="sub">Sin gastos pendientes.</p>';
-    $('yLista').innerHTML = (d.comp_yo || []).map(item).join('') || '<p class="sub">Aún no marcas gastos tuyos como compartidos.</p>';
+    var tot = function (t) { return '<div class="row"><span class="label">Total de la bolsa</span><b>' + money(t) + '</b></div>'; };
+    $('eLista').innerHTML = (d.comp_ella || []).length ? tot(d.comp_total_ella) + d.comp_ella.map(item).join('') : '<p class="sub">Sin gastos pendientes.</p>';
+    $('yLista').innerHTML = (d.comp_yo || []).length ? tot(d.comp_total_yo) + d.comp_yo.map(item).join('') : '<p class="sub">Aún no marcas gastos tuyos como compartidos.</p>';
     $('rLista').innerHTML = (d.comp_recientes || []).map(function (r) {
       var btn = r.estado === 'Pendiente' ? '<button class="chip on" data-desc-mov="' + esc(r.mov) + '">Compartido ✓</button>'
         : r.estado === 'Saldado' ? '<span class="sub">Saldado</span>' : '<button class="chip" data-mov="' + esc(r.mov) + '">Compartir</button>';
