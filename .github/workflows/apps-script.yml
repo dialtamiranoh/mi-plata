@@ -1,0 +1,65 @@
+# Publica el Apps Script cuando cambia algo en apps-script/:
+# sube el código y actualiza la MISMA implementación (la URL /exec y la clave no cambian).
+#
+# Secrets del repo (Settings > Secrets and variables > Actions):
+#   CLASPRC_JSON   contenido de ~/.clasprc.json después de `npx @google/clasp@2.4.2 login`
+#   SCRIPT_ID      ID del proyecto de Apps Script (Configuración del proyecto > IDs)
+#   DEPLOYMENT_ID  ID de la implementación de la app web (Gestionar implementaciones)
+#   SCRIPT_CONFIG  contenido completo de apps-script/Config.gs (datos personales)
+name: Publicar Apps Script
+
+on:
+  push:
+    branches: [main]
+    paths: ['apps-script/**', '.github/workflows/apps-script.yml']
+  workflow_dispatch:
+
+concurrency:
+  group: apps-script
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  publicar:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+
+      - name: Instalar clasp
+        run: npm install -g @google/clasp@2.4.2
+
+      - name: Armar credenciales y configuración (desde los secrets)
+        env:
+          CLASPRC_JSON: ${{ secrets.CLASPRC_JSON }}
+          SCRIPT_ID: ${{ secrets.SCRIPT_ID }}
+          SCRIPT_CONFIG: ${{ secrets.SCRIPT_CONFIG }}
+        run: |
+          test -n "$CLASPRC_JSON" && test -n "$SCRIPT_ID" && test -n "$SCRIPT_CONFIG" || { echo "Faltan secrets"; exit 1; }
+          umask 077
+          printf '%s' "$CLASPRC_JSON" > ~/.clasprc.json
+          printf '{"scriptId":"%s","rootDir":"apps-script"}' "$SCRIPT_ID" > .clasp.json
+          printf '%s\n' "$SCRIPT_CONFIG" > apps-script/Config.gs
+          rm -f apps-script/Config.example.gs
+
+      - name: Revisar sintaxis
+        run: cat apps-script/Config.gs apps-script/Codigo.gs > /tmp/todo.js && node --check /tmp/todo.js
+
+      - name: Subir código
+        run: clasp push --force
+
+      - name: Actualizar la implementación de la app web
+        env:
+          DEPLOYMENT_ID: ${{ secrets.DEPLOYMENT_ID }}
+        run: |
+          test -n "$DEPLOYMENT_ID" || { echo "Falta el secret DEPLOYMENT_ID"; exit 1; }
+          clasp deploy --deploymentId "$DEPLOYMENT_ID" --description "${GITHUB_SHA::7} $(date -u +%Y-%m-%d)"
+
+      - name: Borrar credenciales
+        if: always()
+        run: rm -f ~/.clasprc.json .clasp.json apps-script/Config.gs

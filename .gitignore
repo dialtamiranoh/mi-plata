@@ -1,0 +1,7 @@
+# Documentos internos (repo público)
+REQUISITOS.md
+CLAUDE.md
+# Datos personales y credenciales del Apps Script: los arma GitHub Actions desde los secrets
+apps-script/Config.gs
+apps-script/.clasp.json
+.clasprc.json

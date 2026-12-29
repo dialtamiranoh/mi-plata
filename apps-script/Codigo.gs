@@ -1,0 +1,797 @@
+/**
+ * Mi plata — carga automática de gastos y API de la app (v2)
+ * Lee en Gmail los comprobantes bancarios y los agrega a la hoja "Movimientos".
+ * Solo AGREGA filas nuevas (por ID de correo). Nunca modifica ni borra lo existente.
+ *
+ * Detecta:
+ *  - Compras con tarjeta de débito Banco de Chile            ("Cargo en Cuenta")
+ *  - Compras con tarjeta de crédito Banco de Chile           ("Compra con Tarjeta de Crédito")
+ *  - Giros en cajero                                          ("Giro con Tarjeta de Débito")
+ *  - Transferencias realizadas                                ("Transferencia a Terceros", "Transferencias de Fondos a ...")
+ *  - Transferencias recibidas (Banco de Chile, Itaú, Santander, MACH, Banco Falabella y similares)
+ *  - Abonos a la Línea de Crédito                             ("Pago Línea de Crédito Banco Chile", "Comprobante de pago Línea de Crédito")
+ *  - Pagos de créditos de consumo                             ("Comprobante Pago Credito Consumo")
+ *  - Pagos de la tarjeta Visa                                 ("Comprobante Pago Tarjeta", "Pago de Tarjeta de Crédito Nacional")
+ *  - Abonos a la CMR                                          ("Transferencias de Fondos a Tarjeta Cmr", "Pago de Comercios" vía Servipag)
+ *  - Compras con CMR en falabella.com ("Recibimos el pago de tu ...") y vía Mercado Pago ("Pago aprobado en ...")
+ *
+ * Uso: ejecuta una vez instalar(). Corre sola cada minuto. probar() muestra lo que cargaría sin escribir.
+ *
+ * Los datos personales NO están aquí: viven en Config.gs (SPREADSHEET_ID, NOMBRE_PAREJA, MEDIOS,
+ * REGLAS_PROPIAS, PAREJA_ARRIENDO, PAREJA_INTERNET). GitHub Actions lo arma desde el secret SCRIPT_CONFIG.
+ * Ver Config.example.gs.
+ */
+
+const HOJA = 'Movimientos';
+const TZ = 'America/Santiago';
+const MINUTOS_TRIGGER = 1;
+
+// ---------- remitentes ----------
+// Avisos de lo que haces tú (compras, pagos, transferencias realizadas). Revisados en tu Gmail.
+const REMITENTES_PROPIOS = [
+  'enviodigital@bancochile.cl',              // compras débito/crédito, giros
+  'serviciodetransferencias@bancochile.cl',  // transferencias, pagos de Línea, Visa, créditos, CMR
+  'serviciotransferencias@bancochile.cl',    // "Pago de Comercios" (Servipag, botón de pago)
+  'notificaciones@cl.bancofalabella.com',    // Banco Falabella / CMR
+];
+// Compras con CMR avisadas por terceros
+const REMITENTES_CMR = ['notificaciones@mail.falabella.com', 'info@mercadopago.com'];
+// Avisos de transferencias que te hacen. Los primeros los has recibido; los dominios cubren otros bancos chilenos.
+const REMITENTES_RECIBIDAS = [
+  'itaupersonas@itau.cl', 'transferencias@itau.cl', 'mensajeria@santander.cl', 'noreply@somosmach.com',
+  'notificaciones@cl.bancofalabella.com', 'bancochile.cl', 'itau.cl', 'santander.cl', 'somosmach.com',
+  'bancoestado.cl', 'bci.cl', 'scotiabank.cl', 'bancosecurity.cl', 'security.cl', 'bice.cl', 'tenpo.cl',
+  'coopeuch.cl', 'bancoripley.cl', 'bancointernacional.cl', 'bancofalabella.cl', 'bancofalabella.com',
+  'mercadopago.com', 'mercadopago.cl', 'tapp.cl', 'global66.com', 'prexcard.cl', 'bancoconsorcio.cl', 'hsbc.cl',
+];
+const FRASES_RECIBIDA = /ha instru[ií]do una transferencia|realiz[oó] una transferencia a (?:tu|su) cuenta|transferencia (?:de fondos )?a (?:tu|su) cuenta|recibir una transferencia|recibiste una transferencia|has recibido una transferencia|transferencia (?:de fondos )?recibida|te (?:ha )?transf[ei]ri(?:do|ó|o)|te envi[oó] dinero|abono en (?:tu|su) cuenta/i;
+
+const deLista = l => 'from:(' + l.join(' OR ') + ')';
+const Q_BANCO = deLista(REMITENTES_PROPIOS) + ' -subject:Cartola -subject:"Estado de Cuenta"';
+const Q_CMR = deLista(REMITENTES_CMR) + ' (subject:"Recibimos el pago" OR subject:"Pago aprobado")';
+const Q_RECIBIDAS = '-from:me ' + deLista(REMITENTES_RECIBIDAS) + ' (transferencia OR transferido OR abono OR recibiste)';
+
+const MESES = {enero:1, febrero:2, marzo:3, abril:4, mayo:5, junio:6, julio:7, agosto:8,
+               septiembre:9, setiembre:9, octubre:10, noviembre:11, diciembre:12};
+
+// [patrón, categoría] — gana la primera que calce (texto sin tildes y en mayúsculas)
+// El orden importa: Delivery va antes que Transporte porque "UBER EATS" contiene "UBER".
+// Las reglas propias (Config.gs) van primero.
+const REGLAS_GENERALES = [
+  [/ENTEL/, 'Teléfono'],
+  [/ANTHROPIC|CLAUDE|APPLE|GOOGLE|CONSENSUS|NETFLIX|SPOTIFY/, 'Suscripcion'],
+  [/FARMEX|FARMACIA|CRUZ VERDE|SALCOBRAND|AHUMADA/, 'Farmacia'],
+  [/CLINICA|SALUD UC|INTEGRAMEDICA|DENTAL/, 'Salud'],
+  [/AGROCOM|EXPRESS MERCED|FRESH MARKET|LIDER|JUMBO|UNIMARC|SANTA ISABEL|TOTTUS|ACUENTA|ELR MERCED|VEGA|FRUTA|PALTA/, 'Alimentacion'],
+  [/UBER ?EATS|RAPPI|PEDIDOS ?YA|DIDI ?FOOD|JUSTO/, 'Delivery'],
+  [/CABIFY|UBER|DIDI|\bMETRO\b|\bBIP\b|ESTACIONAMIENTO/, 'Transporte'],
+  [/\bSII\b|TESORERIA/, 'Otro'],
+  // Gasto discrecional conocido (comida fuera, compras, panoramas). Lo que no calce con NINGUNA regla queda 'Sin categoría' y te avisa.
+  [/CAFE|COFFEE|STARBUCKS|JUAN VALDEZ|PANCAKE|PASTELERIA|PANADERIA|HELAD/, 'Discrecional'],
+  [/RESTO|RESTAURANT|GASTRONOMIC|KITCHEN|SUSHI|PIZZA|DOMINOS|PAPA ?JOHNS|BURGER|MCDONALD|KFC|PERGOLA|MOSQUETO|BAR |PUB /, 'Discrecional'],
+  [/MERCADOLI|MERCADO LIBRE|FALABELLA\.COM|PARIS|RIPLEY|FALABELLA|GAP |H ?& ?M|ZARA|SODIMAC|EASY|IKEA|AMAZON|ALIEXPRESS|SHEIN/, 'Discrecional'],
+  [/CINE|CINEPLEX|CINEMARK|COMEDY|TEATRO|TICKET|PUNTOTICKET|PASSLINE/, 'Discrecional'],
+  [/COPEC|SHELL|PETROBRAS|ARAMCO|OXXO|OK MARKET|SUPERZOO|PETCO|TESSA|ROSALINDA|MKM/, 'Discrecional'],
+];
+
+// Gastos que ninguna regla reconoce quedan con esta categoría y te llega un correo.
+const SIN_CATEGORIA = 'Sin categoría';
+const AVISAR_POR_CORREO = true;
+const urlPlanilla = () => 'https://docs.google.com/spreadsheets/d/' + SPREADSHEET_ID + '/edit';
+const reglas = () => (typeof REGLAS_PROPIAS !== 'undefined' ? REGLAS_PROPIAS : []).concat(REGLAS_GENERALES);
+const nombreParejaUp = () => sinTildes(NOMBRE_PAREJA).toUpperCase();
+const esArriendo = m => m !== '' && m >= PAREJA_ARRIENDO[0] && m <= PAREJA_ARRIENDO[1];
+
+// Correo a ti mismo (llega como notificación de Gmail en el iPhone).
+function avisarSinCategoria(filas) {
+  const sc = filas.filter(f => f[6] === SIN_CATEGORIA);
+  if (!sc.length || !AVISAR_POR_CORREO) return;
+  const yo = Session.getEffectiveUser().getEmail();
+  const lineas = sc.map(f => '- ' + Utilities.formatDate(f[0], TZ, 'dd/MM') + '  ' + f[3] + '  $' + Number(f[4] || 0).toLocaleString('es-CL'));
+  MailApp.sendEmail(yo,
+    'Plan financiero: ' + sc.length + (sc.length === 1 ? ' gasto sin categoría' : ' gastos sin categoría'),
+    'El script no supo clasificar:\n\n' + lineas.join('\n') +
+    '\n\nAsígnales categoría en la hoja Movimientos (filas en naranjo):\n' + urlPlanilla() +
+    '\n\nMientras tanto cuentan contra tu bolsa del mes.');
+}
+
+// ---------- instalación ----------
+function instalar() {
+  ScriptApp.getProjectTriggers().forEach(t => ScriptApp.deleteTrigger(t));
+  ScriptApp.newTrigger('cargar').timeBased().everyMinutes(MINUTOS_TRIGGER).create();
+  PropertiesService.getScriptProperties().deleteProperty('desde');
+  cargarDesde(Math.floor(Date.now() / 1000) - 10 * 86400, false);   // primera pasada: últimos 10 días
+}
+
+function probar() { cargarDesde(Math.floor(Date.now() / 1000) - 5 * 86400, true); }
+
+// Corre cada minuto. Solo abre la planilla si hay correos nuevos.
+function cargar() {
+  try { registrarHistorial(false); } catch (e) { Logger.log('Historial: ' + e); }
+  const props = PropertiesService.getScriptProperties();
+  const desde = Number(props.getProperty('desde')) || Math.floor(Date.now() / 1000) - 2 * 86400;
+  cargarDesde(desde, false);
+}
+
+function cargarDesde(desde, soloMostrar) {
+  const lock = LockService.getScriptLock();
+  if (!lock.tryLock(20000)) return;
+  try {
+    const ahora = Math.floor(Date.now() / 1000);
+    const margen = desde - 900;   // 15 min de traslape: Gmail a veces indexa tarde
+    const hilos = GmailApp.search(Q_BANCO + ' after:' + margen, 0, 100)
+      .concat(GmailApp.search(Q_CMR + ' after:' + margen, 0, 50))
+      .concat(GmailApp.search(Q_RECIBIDAS + ' after:' + margen, 0, 50));
+    if (!hilos.length) { if (!soloMostrar) guardarDesde(ahora); return; }
+
+    const hoja = SpreadsheetApp.openById(SPREADSHEET_ID).getSheetByName(HOJA);
+    const ult = hoja.getLastRow();
+    // La columna I guarda un link al correo; el ID se saca de la fórmula (o del valor, en filas antiguas).
+    const ids = new Set();
+    if (ult > 1) {
+      const rango = hoja.getRange(2, 9, ult - 1, 2), fs = rango.getFormulas(), vs = rango.getValues();
+      fs.forEach((r, i) => { ids.add(idDeCelda(r[0], vs[i][0])); if (vs[i][1]) ids.add(String(vs[i][1])); });
+    }
+
+    const filas = [];
+    hilos.forEach(h => h.getMessages().forEach(m => {
+      const id = m.getId();
+      if (ids.has(id) || m.getDate().getTime() / 1000 < margen) return;
+      const x = interpretar(m);
+      if (!x) return;
+      x.hilo = h.getId(); x.msgId = messageIdDe(m);
+      ids.add(id);
+      filas.push(armarFila(x, id));
+    }));
+
+    filas.sort((a, b) => a[0] - b[0] || String(a[1]).localeCompare(String(b[1])));
+    if (soloMostrar) { filas.forEach(f => Logger.log(f.join(' | '))); Logger.log(filas.length + ' filas nuevas'); return; }
+    const saldo = filas.length ? conciliarAjuste(filas) : false;
+    if (filas.length) hoja.getRange(hoja.getLastRow() + 1, 1, filas.length, 10).setValues(filas);
+    if (saldo) saldar('Transferencia del ' + Utilities.formatDate(saldo, TZ, 'dd/MM'));
+    avisarSinCategoria(filas);
+    guardarDesde(ahora);
+  } finally {
+    lock.releaseLock();
+  }
+}
+
+function guardarDesde(t) { PropertiesService.getScriptProperties().setProperty('desde', String(t)); }
+
+// ---------- lectura de cada comprobante ----------
+function interpretar(m) {
+  const asunto = m.getSubject() || '';
+  const de = (m.getFrom() || '').toLowerCase();
+  const cuerpo = (m.getPlainBody() || '').replace(/\|/g, ' ').replace(/\*(?![\d*])/g, ' ').replace(/\s+/g, ' ');
+  let r;
+
+  // 1. Compras débito / crédito Banco de Chile (pesos)
+  r = cuerpo.match(/compra por \$\s?([\d.]+) con (?:Tarjeta de Cr\S+ \*+(\d+)|cargo a Cuenta \*+\d+) en (.+?) el (\d{2})\/(\d{2})\/(\d{4}) (\d{2}:\d{2})/);
+  if (r) return {f: fecha(r[6], r[5], r[4]), hora: r[7], desc: r[3].trim(), monto: num(r[1]),
+                 medio: r[2] ? 'Visa ' + r[2] : 'Debito', tipo: 'Compra'};
+  // 1b. Compras en dólares con la Visa: quedan con monto vacío para revisar
+  r = cuerpo.match(/compra por (?:US\$|USD|U\$S)\s?([\d.,]+) con Tarjeta de Cr\S+ \*+(\d+) en (.+?) el (\d{2})\/(\d{2})\/(\d{4}) (\d{2}:\d{2})/);
+  if (r) return {f: fecha(r[6], r[5], r[4]), hora: r[7], desc: r[3].trim(), monto: '', medio: 'Visa ' + r[2],
+                 tipo: 'Compra', notaExtra: 'Compra en USD ' + r[1] + ': revisar monto en pesos'};
+
+  // 2. Giro
+  r = cuerpo.match(/giro en Cajero por \$\s?([\d.]+).*? el (\d{2})\/(\d{2})\/(\d{4}) (\d{2}:\d{2})/);
+  if (r) return {f: fecha(r[4], r[3], r[2]), hora: r[5], desc: 'Giro cajero', monto: num(r[1]), medio: 'Debito', tipo: 'Giro'};
+
+  // 3. Transferencia realizada desde Mi Banco
+  if (/bancochile/.test(de) && /^Transferencia a Terceros/i.test(asunto)) {
+    const n = cuerpo.match(/Nombre y Apellido\s+(.+?)\s+Rut\b/);
+    const a = cuerpo.match(/Monto\s+\$\s?([\d.]+)/);
+    const f = fechaTexto(cuerpo);
+    if (a && f) return {f: f.f, hora: f.hora, desc: 'Transferencia a ' + (n ? n[1].trim() : '(sin nombre)'),
+                        monto: num(a[1]), medio: 'Transferencia', tipo: 'Transferencia'};
+    return fallido(m, 'Transferencia realizada');
+  }
+
+  // 4. "Transferencias de Fondos a X" (pago a empresa: Tarjeta Cmr, Fintoc, Ventipay...)
+  r = asunto.match(/^Transferencias de Fondos a (.+)$/i);
+  if (r) {
+    const a = cuerpo.match(/Monto\s+\$\s?([\d.]+)/), f = cuerpo.match(/Fecha\s+(\d{2})\/(\d{2})\/(\d{4})/);
+    const dest = r[1].trim(), esCmr = /cmr/i.test(dest);
+    if (a && f) return {f: fecha(f[3], f[2], f[1]), hora: '', desc: esCmr ? 'Abono Tarjeta CMR' : 'Transferencia a ' + dest,
+                        monto: num(a[1]), medio: 'Transferencia', tipo: esCmr ? 'Pago' : 'Transferencia'};
+    return fallido(m, 'Transferencia a ' + dest);
+  }
+
+  // 5. Abono a la Línea de Crédito (dos formatos)
+  if (/L[ií]nea de Cr[eé]dito/i.test(asunto) && /pago/i.test(asunto)) {
+    const a = cuerpo.match(/Monto Pagado\s+\$\s?([\d.]+)/) || cuerpo.match(/Monto\s+\$\s?([\d.]+)/);
+    const f1 = cuerpo.match(/Fecha\s+(\d{2})\/(\d{2})\/(\d{4})/), f2 = fechaTexto(cuerpo);
+    const f = f1 ? {f: fecha(f1[3], f1[2], f1[1]), hora: ''} : f2;
+    if (a && f) return {f: f.f, hora: f.hora, desc: 'Abono Linea de Credito', monto: num(a[1]), medio: 'Transferencia', tipo: 'Pago'};
+    return fallido(m, 'Abono Linea de Credito');
+  }
+
+  // 6. Pago de crédito de consumo
+  if (/Pago Credito Consumo/i.test(asunto)) {
+    const a = cuerpo.match(/Monto Pagado\s+\$\s?([\d.]+)/), f = cuerpo.match(/Fecha\s+(\d{2})\/(\d{2})\/(\d{4})/);
+    const c = cuerpo.match(/N° Cuota\s+(\d+)/);
+    if (a && f) return {f: fecha(f[3], f[2], f[1]), hora: '', desc: 'Cuota credito consumo' + (c ? ' ' + c[1] : ''),
+                        monto: num(a[1]), medio: 'Debito', tipo: 'Pago'};
+    return fallido(m, 'Cuota credito consumo');
+  }
+
+  // 7. Pago de la Visa (tres formatos)
+  if (/^Comprobante Pago Tarjeta/i.test(asunto) || /Pago de Tarjeta de Cr[eé]dito/i.test(asunto)) {
+    const a = cuerpo.match(/Monto Pagado Pesos\s+\$\s?([\d.]+)/) || cuerpo.match(/Monto Pagado\s+\$\s?([\d.]+)/) || cuerpo.match(/Monto\s+\$\s?([\d.]+)/);
+    const f1 = cuerpo.match(/Fecha\s+(\d{2})\/(\d{2})\/(\d{4})/), h1 = cuerpo.match(/Hora\s+(\d{2}:\d{2})/), f2 = fechaTexto(cuerpo);
+    const f = f1 ? {f: fecha(f1[3], f1[2], f1[1]), hora: h1 ? h1[1] : ''} : f2;
+    const intl = /Internacional/i.test(asunto);
+    if (a && f) return {f: f.f, hora: f.hora, desc: 'Pago Visa Platinum' + (intl ? ' (USD)' : ''), monto: num(a[1]), medio: 'Debito', tipo: 'Pago'};
+    return fallido(m, 'Pago Visa Platinum');
+  }
+
+  // 8. Pago de Comercios (Servipag, botón de pago): si es la CMR es abono a la CMR
+  if (/Pago de Comercios/i.test(asunto)) {
+    const d = cuerpo.match(/Descripci[oó]n Precio Cantidad Monto (.+?) \$/);
+    const com = cuerpo.match(/Comercio\s+(.+?)\s+Detalle/);
+    const a = cuerpo.match(/Monto total\s+\$\s?([\d.]+)/);
+    const f = fechaTexto(cuerpo);
+    const desc = (d ? d[1] : (com ? com[1] : 'Pago de comercio')).trim();
+    const esCmr = /CMR/i.test(desc);
+    if (a && f) return {f: f.f, hora: f.hora, desc: esCmr ? 'Abono Tarjeta CMR (Servipag)' : 'Pago ' + desc,
+                        monto: num(a[1]), medio: 'Debito', tipo: esCmr ? 'Pago' : 'Compra'};
+    return fallido(m, 'Pago de comercio');
+  }
+
+  // 9. Pago automático de la Visa (PAC): el monto viene solo en el PDF adjunto
+  if (/^Centinela$/i.test(asunto)) return fallido(m, 'Pago automatico Visa (PAC)', 'REVISAR: monto en el PDF adjunto');
+
+  // 10. Compras con CMR avisadas por falabella.com o Mercado Pago
+  if (/falabella\.com|mercadopago/.test(de)) { r = cmrCompra(m, asunto, cuerpo, de); if (r) return r; }
+
+  // 11. Transferencias recibidas (aviso del banco de quien te transfiere)
+  if (/bancochile/.test(de) && /has realizado|usted ha efectuado/i.test(cuerpo)) return null;   // salida propia
+  if (FRASES_RECIBIDA.test(cuerpo)) {
+    const n = cuerpo.match(/cliente\s+(.+?)\s*,?\s+(?:ha instru|realiz)/i) || cuerpo.match(/recibi(?:r|ste) una transferencia de (.+?)(?: sin costo|[.,]|\s+por\b)/i)
+           || cuerpo.match(/que\s+(.+?)\s+(?:ha efectuado|te (?:ha )?transfiri)/i) || cuerpo.match(/(?:Nombre (?:de )?origen|Remitente|Origen)\s*:?\s+(.+?)\s+(?:Rut|RUT|Banco|Monto)/);
+    const a = cuerpo.match(/Monto(?: transferido| transferencia)?:?\s*\$\s?([\d.]+)/i);
+    const f = cuerpo.match(/(\d{2})[-\/](\d{2})[-\/](\d{4})/);
+    const h = cuerpo.match(/(?:Hora\s*|\d{4}\s*-?\s*)(\d{2}:\d{2})(?::\d{2})?/);
+    const nombre = n ? titulo(n[1]) : '(remitente sin nombre)';
+    if (a && f) return {f: fecha(f[3], f[2], f[1]), hora: h ? h[1] : '', desc: 'Transferencia de ' + nombre,
+                        monto: num(a[1]), medio: 'Transferencia recibida', tipo: 'Ingreso'};
+    return fallido(m, 'Transferencia recibida');
+  }
+  return null;
+}
+
+// Compras con CMR que sí llegan por correo:
+//  a) falabella.com — "Recibimos el pago de tu <producto>": "Total$ X Pagaste con tarjeta CMR ****NNNN $Y ..."
+//  b) Mercado Pago — "Pago aprobado en <comercio>": "Pagaste $ X Banco Falabella Crédito **** NNNN 1 cuota de $ X"
+// Las compras con CMR en tienda física no generan correo.
+function cmrCompra(m, asunto, cuerpo, de) {
+  let r;
+  if (/falabella\.com/.test(de) && /^Recibimos el pago de tu/i.test(asunto)) {
+    r = cuerpo.match(/Pagaste con tarjeta CMR \*+\s?(\d+)\s*\$\s?([\d.]+)/i);
+    if (!r) return null;                                  // pagado con otro medio: no es CMR
+    const tot = cuerpo.match(/Total\s*\$\s?([\d.]+)/i);
+    const prod = asunto.replace(/^Recibimos el pago de tu\s*/i, '').trim();
+    const monto = num(r[2]);
+    const extra = tot && num(tot[1]) > monto ? 'Total $' + tot[1] + ': el resto se pago con puntos u otro medio' : '';
+    return Object.assign(fechaCorreo(m), {desc: 'Falabella.com: ' + prod, monto: monto, medio: 'CMR ' + r[1],
+                                          tipo: 'Compra', notaExtra: extra});
+  }
+  if (/mercadopago/.test(de) && /^Pago aprobado en/i.test(asunto)) {
+    r = cuerpo.match(/Pagaste \$\s?([\d.]+) Banco Falabella Cr\S*(?: \*+\s?(\d+))?(?: (\d+) cuotas? de \$\s?([\d.]+))?/i);
+    if (!r) return null;                                  // pagado con tarjeta del Banco de Chile: ya llega su alerta
+    const comercio = asunto.replace(/^Pago aprobado en\s*/i, '').trim();
+    const cuotas = r[3] && Number(r[3]) > 1 ? r[3] + ' cuotas de $' + r[4] : '';
+    return Object.assign(fechaCorreo(m), {desc: comercio + ' (Mercado Pago)', monto: num(r[1]),
+                                          medio: 'CMR' + (r[2] ? ' ' + r[2] : ''), tipo: 'Compra', notaExtra: cuotas});
+  }
+  return null;
+}
+
+function fechaCorreo(m) {
+  const d = m.getDate();
+  return {f: fecha(Utilities.formatDate(d, TZ, 'yyyy'), Utilities.formatDate(d, TZ, 'MM'), Utilities.formatDate(d, TZ, 'dd')),
+          hora: Utilities.formatDate(d, TZ, 'HH:mm')};
+}
+
+// "miércoles 23 de diciembre de 2026 14:56" o "miércoles 09 de septiembre 2026 23:13"
+function fechaTexto(t) {
+  const f = t.match(/(\d{1,2}) de ([a-záéíóú]+)(?: de)? (\d{4})[:\s]+(\d{2}:\d{2})/i);
+  if (!f || !MESES[sinTildes(f[2]).toLowerCase()]) return null;
+  return {f: fecha(f[3], MESES[sinTildes(f[2]).toLowerCase()], f[1]), hora: f[4]};
+}
+
+function fallido(m, desc, notaTxt) {
+  return Object.assign(fechaCorreo(m), {desc: desc, monto: '', medio: '', tipo: 'Fallido',
+                                        notaExtra: notaTxt || 'REVISAR: no se pudo leer el monto'});
+}
+
+// ---------- fila, categoría y nota ----------
+// Link al correo. Con Message-ID abre ese correo exacto en la app Mail de Apple (iPhone y Mac);
+// sin él, cae al enlace web de Gmail. El ID de Gmail queda aparte en la columna J para no duplicar filas.
+function linkCorreo(id, hilo, msgId) {
+  // Google Sheets solo deja tocar links https: el link va a esta misma app web (URL en Widget!B40), que abre Mail.
+  if (msgId) return '=HYPERLINK(Widget!$B$40&"?m=' + encodeURIComponent(String(msgId).replace(/^<|>$/g, '')) +
+    '&g=' + id + '&t=' + (hilo || id) + '&u=' + encodeURIComponent(Session.getEffectiveUser().getEmail()) + '","Abrir correo")';
+  const dec = h => BigInt('0x' + h).toString();
+  return '=HYPERLINK("https://mail.google.com/mail/?authuser=' + Session.getEffectiveUser().getEmail() +
+    '#all/thread-f:' + dec(hilo || id) + '%7Cmsg-f:' + dec(id) + '","Abrir correo")';
+}
+
+function messageIdDe(m) { try { return m.getHeader('Message-ID') || ''; } catch (e) { return ''; } }
+
+// Ejecútalo UNA vez: deja en cada fila el link a la app Mail y el ID de Gmail en la columna J.
+function repararLinks() {
+  const hoja = SpreadsheetApp.openById(SPREADSHEET_ID).getSheetByName(HOJA);
+  const n = hoja.getLastRow() - 1; if (n < 1) return;
+  hoja.getRange(1, 10).setValue('ID correo');
+  const rango = hoja.getRange(2, 9, n, 2), fs = rango.getFormulas(), vs = rango.getValues();
+  const out = fs.map((r, i) => {
+    const id = vs[i][1] ? String(vs[i][1]) : idDeCelda(r[0], vs[i][0]);
+    if (!/^[0-9a-f]{12,}$/.test(id)) return [r[0] || vs[i][0], vs[i][1]];
+    let link = linkCorreo(id);
+    try { const m = GmailApp.getMessageById(id); link = linkCorreo(id, m.getThread().getId(), messageIdDe(m)); } catch (e) {}
+    return [link, id];
+  });
+  rango.setValues(out);
+  hoja.hideColumns(10);
+  Logger.log(n + ' links rehechos');
+}
+
+function idDeCelda(formula, valor) {
+  const f = String(formula);
+  const dec = f.match(/msg-f:(\d+)/);
+  if (dec) return BigInt(dec[1]).toString(16);
+  const hex = f.match(/#all\/([0-9a-f]{12,})/);
+  if (hex) return hex[1];
+  return String(valor);
+}
+
+function armarFila(x, id) {
+  const cat = categorizar(x);
+  const sig = new Date(x.f.getTime() + 86400000);
+  const ciclo = new Date(sig.getFullYear(), sig.getMonth(), 1);   // el sueldo entra el último día del mes
+  return [x.f, x.hora, ciclo, x.desc, x.monto, x.medio, cat, nota(x, cat), linkCorreo(id, x.hilo, x.msgId), id];
+}
+
+function categorizar(x) {
+  if (x.tipo === 'Ingreso') return 'Ingreso';
+  if (x.tipo === 'Giro') return 'Efectivo';
+  if (x.tipo === 'Pago') return 'Deuda';
+  const d = sinTildes(x.desc).toUpperCase();
+  if (x.tipo === 'Fallido') return /VISA|LINEA|CONSUMO|CMR/.test(d) ? 'Deuda' : 'Otro';
+  if (d.indexOf(nombreParejaUp()) >= 0) {
+    if (esArriendo(x.monto)) return 'Vivienda';
+    if (x.monto === PAREJA_INTERNET) return 'Vivienda';
+    if (x.monto !== '' && x.monto <= 1000) return 'Otro';
+    return 'Pareja';
+  }
+  for (const [p, c] of reglas()) if (p.test(d)) return c;
+  return SIN_CATEGORIA;   // ninguna regla calzó: queda para asignar a mano
+}
+
+function nota(x, cat) {
+  if (x.notaExtra) return x.notaExtra;
+  const d = sinTildes(x.desc).toUpperCase();
+  if (x.tipo === 'Ingreso' && d.indexOf(nombreParejaUp()) >= 0) return 'De ' + NOMBRE_PAREJA;
+  if (d.indexOf(nombreParejaUp()) >= 0) {
+    if (esArriendo(x.monto)) return 'Arriendo';
+    if (x.monto === PAREJA_INTERNET) return 'Internet';
+    if (cat === 'Pareja') return 'Ajuste o luz: revisar';
+  }
+  if (/FINTOC|VENTIPAY|FLOID|KHIPU|ETPAY/.test(d)) return 'Pago via pasarela: revisar a que corresponde';
+  if (cat === SIN_CATEGORIA) return 'Asignar categoría a mano';
+  if (cat === 'Discrecional' && x.monto > 50000) return 'Monto alto: revisar';
+  return '';
+}
+
+function fecha(a, m, d) { return new Date(Number(a), Number(m) - 1, Number(d)); }
+function num(s) { return Number(String(s).replace(/\./g, '')); }
+function sinTildes(s) { return String(s).normalize('NFD').replace(/[\u0300-\u036f]/g, ''); }
+function titulo(s) { return String(s).trim().toLowerCase().replace(/(^|\s)\S/g, c => c.toUpperCase()); }
+
+
+// ================= WIDGET PARA SCRIPTABLE (iPhone) =================
+// 1) Ejecuta crearClave() una vez: anota en el registro la URL completa que va en Scriptable.
+// 2) Implementar > Nueva implementación > Aplicación web. Ejecutar como: Yo. Quién tiene acceso: Cualquier usuario.
+// Sin la clave correcta la URL no entrega nada.
+function crearClave() {
+  const props = PropertiesService.getScriptProperties();
+  let k = props.getProperty('clave_widget');
+  if (!k) { k = Utilities.getUuid().replace(/-/g, ''); props.setProperty('clave_widget', k); }
+  Logger.log('Después de implementar, tu URL para Scriptable es:\nURL_DE_LA_IMPLEMENTACION?k=' + k);
+}
+
+// Página puente: un solo botón que abre el correo en la app Mail si es iPhone o iPad, o en Gmail web si es computador.
+// (Apps Script no deja abrir apps ni otras páginas sin un toque del usuario, por eso queda un botón.)
+function urlGmail(g, t) {
+  if (!/^[0-9a-f]{12,}$/.test(g || '')) return '';
+  const dec = h => BigInt('0x' + h).toString();
+  return 'https://mail.google.com/mail/?authuser=' + Session.getEffectiveUser().getEmail() +
+    '#all/thread-f:' + dec(/^[0-9a-f]{12,}$/.test(t || '') ? t : g) + '%7Cmsg-f:' + dec(g);
+}
+
+function abrirEnMail(id, g, t) {
+  const limpio = String(id).replace(/[^\w.@+\-=$]/g, '');
+  const mail = 'message:%3C' + encodeURIComponent(limpio).replace(/%40/g, '@') + '%3E';
+  const gmail = urlGmail(g, t) || 'https://mail.google.com/';
+  const html = '<!DOCTYPE html><html><head><meta name="viewport" content="width=device-width,initial-scale=1">' +
+    '<style>body{font:17px -apple-system,Segoe UI,sans-serif;text-align:center;padding:48px 20px}' +
+    'a.b{display:inline-block;padding:16px 32px;background:#007AFF;color:#fff;border-radius:14px;text-decoration:none;font-weight:600;font-size:19px}' +
+    'a.o{display:inline-block;margin-top:28px;color:#6C6C70;font-size:15px}</style></head><body>' +
+    '<p>Correo del banco</p><a class="b" id="b" target="_top"></a><br><a class="o" id="o" target="_top"></a>' +
+    '<script>var ios=/iPhone|iPad|iPod/.test(navigator.userAgent)||(navigator.platform==="MacIntel"&&navigator.maxTouchPoints>1);' +
+    'var M=' + JSON.stringify(mail) + ',G=' + JSON.stringify(gmail) + ';' +
+    'var b=document.getElementById("b"),o=document.getElementById("o");' +
+    'b.href=ios?M:G;b.textContent=ios?"Abrir en Mail":"Abrir en Gmail";' +
+    'o.href=ios?G:M;o.textContent=ios?"o abrir en Gmail":"o abrir en Mail (Mac)";' +
+    'try{window.top.location.href=ios?M:G}catch(e){}</script></body></html>';
+  return HtmlService.createHtmlOutput(html).setTitle('Abrir correo').setXFrameOptionsMode(HtmlService.XFrameOptionsMode.ALLOWALL);
+}
+
+// ================= API PARA LA APP WEB (GitHub Pages) =================
+// GET  ?k=CLAVE            -> resumen (hoja Widget + gastos sin categoría)
+// POST {k, accion, ...}    -> agregar | categorizar | saldos   (cuerpo JSON enviado como texto)
+const CATEGORIAS = ['Vivienda','Bodega','Alimentacion','Delivery','Transporte','Farmacia','Salud','Educacion','Deuda','Teléfono',
+  'Suscripcion','Pareja','Ajuste familiar','Peluquería','Discrecional','Efectivo','Otro','Ingreso','Ahorro'];
+
+function json(o) { return ContentService.createTextOutput(JSON.stringify(o)).setMimeType(ContentService.MimeType.JSON); }
+function claveOk(k) { const c = PropertiesService.getScriptProperties().getProperty('clave_widget'); return !!c && k === c; }
+
+function doGet(e) {
+  const p = (e && e.parameter) || {};
+  if (p.m) return abrirEnMail(p.m, p.g, p.t);
+  if (!claveOk(p.k)) return json({ error: 'sin acceso' });
+  return json(resumen());
+}
+
+function resumen() {
+  const ss = SpreadsheetApp.openById(SPREADSHEET_ID), d = {};
+  ss.getSheetByName('Widget').getRange('A2:B60').getValues().forEach(r => { if (r[0]) d[r[0]] = r[1] instanceof Date ? r[1].toISOString() : r[1]; });
+  const hoja = ss.getSheetByName(HOJA), n = hoja.getLastRow() - 1, pend = [];
+  if (n > 0) hoja.getRange(2, 1, n, 7).getValues().forEach((r, i) => {
+    if (r[6] === SIN_CATEGORIA) pend.push({ fila: i + 2, fecha: Utilities.formatDate(new Date(r[0]), TZ, 'dd/MM'), desc: String(r[3]), monto: Number(r[4]) || 0 });
+  });
+  d.sin_categoria_lista = pend.slice(-30).reverse();
+  Object.assign(d, planVsReal(ss));
+  const lk = LockService.getScriptLock();
+  if (lk.tryLock(5000)) { try { sincronizarPareja(ss); } catch (e) { Logger.log('Pareja: ' + e); } finally { lk.releaseLock(); } }
+  Object.assign(d, resumenCompartidos(ss));
+  d.categorias = CATEGORIAS; d.medios = MEDIOS;
+  d.url_planilla = urlPlanilla();   // la app lo usa para el botón "Abrir planilla" (no queda en el repo público)
+  d.generado = Utilities.formatDate(new Date(), TZ, 'dd/MM HH:mm');
+  return d;
+}
+
+// ================= PLAN DE SALIDA DE DEUDAS: plan vs real vs proyección =================
+const TC_USD = 950;          // tipo de cambio para la Visa internacional (el mismo del Plan 2027)
+const NO_GASTO = ['Ingreso', 'Ahorro'];
+const NO_VIDA = ['Educacion', 'Deuda', 'Ingreso', 'Ahorro'];   // no son gastos de vida: cuotas y pagos a deudas
+const MESES_C = ['ene', 'feb', 'mar', 'abr', 'may', 'jun', 'jul', 'ago', 'sep', 'oct', 'nov', 'dic'];
+const MESES_L = ['enero', 'febrero', 'marzo', 'abril', 'mayo', 'junio', 'julio', 'agosto', 'septiembre', 'octubre', 'noviembre', 'diciembre'];
+const mesKey = d => d.getFullYear() * 12 + d.getMonth();
+const etiqueta = k => MESES_C[k % 12] + ' ' + String(Math.floor(k / 12)).slice(2);
+const nombreMes = k => MESES_L[k % 12] + ' ' + Math.floor(k / 12);
+
+function widgetVals(ss) { const d = {}; ss.getSheetByName('Widget').getRange('A2:B60').getValues().forEach(r => { if (r[0]) d[r[0]] = r[1]; }); return d; }
+
+// Deuda real hoy, por producto, según la hoja Widget (lo anotado + compras − pagos que llegan por correo)
+function deudaReal(w) {
+  const cmr = Number(w.cmr_por_pagar) || 0, visa = (Number(w.visa_nac_por_pagar) || 0) + Math.round((Number(w.visa_int_por_pagar_usd) || 0) * TC_USD);
+  const linea = Number(w.linea_por_pagar) || 0;
+  return { cmr, visa, linea, total: cmr + visa + linea };
+}
+
+// Una foto diaria de la deuda en la hoja Historial (la llama cargar(); escribe como mucho una vez al día)
+function registrarHistorial(force) {
+  const props = PropertiesService.getScriptProperties(), hoy = Utilities.formatDate(new Date(), TZ, 'yyyy-MM-dd');
+  if (!force && props.getProperty('historial_dia') === hoy) return;
+  const ss = SpreadsheetApp.openById(SPREADSHEET_ID);
+  let h = ss.getSheetByName('Historial');
+  if (!h) { h = ss.insertSheet('Historial'); h.appendRow(['Fecha', 'Deuda total', 'CMR', 'Visa', 'Línea', 'Plata propia']); h.setFrozenRows(1); }
+  const w = widgetVals(ss), d = deudaReal(w), f = new Date(), dia = new Date(f.getFullYear(), f.getMonth(), f.getDate());
+  const last = h.getLastRow();
+  const fila = [dia, d.total, d.cmr, d.visa, d.linea, Number(w.plata_propia) || 0];
+  if (last > 1 && Utilities.formatDate(new Date(h.getRange(last, 1).getValue()), TZ, 'yyyy-MM-dd') === hoy) h.getRange(last, 1, 1, 6).setValues([fila]);
+  else h.appendRow(fila);
+  props.setProperty('historial_dia', hoy);
+}
+
+// Simula la avalancha del Plan 2027 mes a mes: CMR primero, luego Visa (con mínimo), luego Línea (interés siempre).
+// Si lo disponible no alcanza, la diferencia sale de la Línea (deuda nueva).
+function simular(ini, k0, vida, P) {
+  let sg = ini.cmr, sh = ini.visa, sl = ini.linea; const out = [];
+  for (let k = k0; k < k0 + 72; k++) {
+    const disp = P.sueldo - vida - (P.cuotas[k] || 0);
+    const intc = sg * P.rc, intv = sh * P.rv, intl = sl * P.rl, vmin = Math.round((sh + intv) * P.vm);
+    const resto = disp - intl - vmin;
+    const payC = Math.min(sg + intc, Math.max(resto, 0));
+    const payV = vmin + Math.min(sh + intv - vmin, Math.max(resto - payC, 0));
+    const payL = Math.min(sl + intl, intl + Math.max(resto - payC - (payV - vmin), 0));
+    sg = sg + intc - payC; sh = sh + intv - payV; sl = sl + intl - payL;
+    const falta = disp - payC - payV - payL; if (falta < 0) sl -= falta;
+    const total = Math.max(0, Math.round(sg + sh + sl));
+    out.push({ k, deuda: total });
+    if (total <= 0) break;
+  }
+  return out;
+}
+
+function planVsReal(ss) {
+  const res = ss.getSheetByName('Resumen Mes'), ciclo = new Date(res.getRange('B2').getValue()), kC = mesKey(ciclo);
+  const cats = res.getRange('A8:C24').getValues().filter(r => r[0])
+    .map(r => ({ cat: String(r[0]), gastado: Math.round(Number(r[1]) || 0), plan: Math.round(Number(r[2]) || 0) }))
+    .filter(c => c.gastado || c.plan);
+
+  // Parámetros del Plan 2027
+  const pl = ss.getSheetByName('Plan 2027'), b = pl.getRange('B4:B12').getValues().map(r => Number(r[0]) || 0);
+  const P = { sueldo: b[0], vidaPlan: b[1], rc: b[5], rv: b[6], rl: b[7], vm: b[8], cuotas: {} };
+  const planPath = [{ k: kC, deuda: Math.round(b[2] + b[3] + b[4]) }];
+  pl.getRange('A15:K32').getValues().forEach(r => {
+    if (!(r[0] instanceof Date)) return;
+    const k = mesKey(r[0]); P.cuotas[k] = Number(r[10]) || 0;
+    const j = Number(r[9]); if (planPath[planPath.length - 1].deuda > 0) planPath.push({ k, deuda: Math.max(0, Math.round(isFinite(j) ? j : 0)) });
+  });
+  const kPlanFin = (planPath.find(x => x.deuda <= 0) || planPath[planPath.length - 1]).k;
+
+  // Gasto de vida real de este ciclo, llevado a mes completo (los fijos tal cual, lo variable al ritmo actual)
+  const inicio = new Date(ciclo.getFullYear(), ciclo.getMonth(), 0), N = new Date(ciclo.getFullYear(), ciclo.getMonth() + 1, 0).getDate();
+  const hoy = Math.min(N, Math.max(1, Math.floor((new Date() - inicio) / 86400000) + 1));
+  const cal = {}; ss.getSheetByName('Calendario').getRange('A2:C18').getValues().forEach(r => { if (r[0]) cal[r[0]] = { dia: Number(r[1]) || 0, plan: Number(r[2]) || 0 }; });
+  let fijoReal = 0, varReal = 0, fijoPlan = 0, varPlan = 0;
+  Object.keys(cal).forEach(c => { if (NO_VIDA.indexOf(c) >= 0) return; if (cal[c].dia > 0) fijoPlan += cal[c].plan; else varPlan += cal[c].plan; });
+  const hoja = ss.getSheetByName(HOJA), n = hoja.getLastRow() - 1;
+  if (n > 0) hoja.getRange(2, 1, n, 7).getValues().forEach(r => {
+    if (!r[0] || mesKey(new Date(r[2])) !== kC || NO_VIDA.indexOf(r[6]) >= 0) return;
+    const m = Number(r[4]) || 0; if ((cal[r[6]] || {}).dia > 0) fijoReal += m; else varReal += m;
+  });
+  const varProy = hoy >= 10 ? varReal * N / hoy : varReal + varPlan * (N - hoy) / N;
+  const vidaReal = Math.round(Math.max(fijoReal, fijoPlan) + varProy);
+
+  // Deuda real: hoy + fotos del Historial
+  const w = widgetVals(ss), dr = deudaReal(w), historial = [];
+  const h = ss.getSheetByName('Historial');
+  if (h && h.getLastRow() > 1) h.getRange(2, 1, h.getLastRow() - 1, 2).getValues().forEach(r => { if (r[0]) historial.push({ f: new Date(r[0]), deuda: Number(r[1]) || 0 }); });
+  historial.push({ f: new Date(), deuda: dr.total });
+
+  // Proyección desde la deuda real de hoy, con el gasto de vida real
+  const proy = [{ k: kC, deuda: dr.total }].concat(simular(dr, kC + 1, vidaReal, P));
+  const kProyFin = proy[proy.length - 1].deuda <= 0 ? proy[proy.length - 1].k : null;
+
+  // Vista por mes: desde el ciclo actual hasta el término más lejano
+  const kFin = Math.max(kPlanFin, kProyFin || kC + 24);
+  const meses = []; for (let k = kC; k <= kFin; k++) meses.push(k);
+  const byK = arr => { const m = {}; arr.forEach(x => m[x.k] = x.deuda); return m; };
+  const pM = byK(planPath), yM = byK(proy), rM = {};
+  historial.forEach(x => { rM[mesKey(x.f)] = x.deuda; });   // la última foto de cada mes
+  const serie = (src, ks) => ks.map(k => (k in src ? src[k] : (k > Math.max.apply(null, Object.keys(src).map(Number)) ? 0 : null)));
+
+  // Vista por año: diciembre de cada año (o el último mes disponible)
+  const years = []; for (let y = Math.floor(kC / 12); y <= Math.floor(kFin / 12); y++) years.push(y);
+  const finAnio = (src, y) => { const ks = Object.keys(src).map(Number).filter(k => Math.floor(k / 12) <= y); if (!ks.length) return null; const k = Math.min(y * 12 + 11, Math.max.apply(null, ks)); return Math.floor(k / 12) < y ? 0 : src[k]; };
+
+  // Vista por día: el ciclo actual; el plan baja en línea recta del inicio al fin del mes
+  const pIni = pM[kC], pFin = pM[kC + 1] != null && kC + 1 <= kPlanFin ? pM[kC] : pM[kC];
+  const diaReal = Array(N).fill(null);
+  historial.forEach(x => { if (mesKey(new Date(x.f.getTime() + 86400000)) !== kC) return; const i = Math.floor((x.f - inicio) / 86400000); if (i >= 0 && i < N) diaReal[i] = x.deuda; });
+
+  const atraso = kProyFin == null ? null : kProyFin - kPlanFin;
+  return {
+    plan_categorias: cats, ciclo_nombre: MESES_L[kC % 12],
+    meta: { fin_plan: nombreMes(kPlanFin), fin_proy: kProyFin == null ? 'más de 6 años' : nombreMes(kProyFin), atraso_meses: atraso,
+      vida_plan: Math.round(P.vidaPlan), vida_real: vidaReal, deuda_hoy: dr.total, deuda_plan_hoy: pM[kC] },
+    curvas: {
+      dia: { titulo: 'Este mes, día a día', labels: Array.from({ length: N }, (_, i) => String(i + 1)), plan: Array(N).fill(pIni), real: diaReal, proy: null },
+      mes: { titulo: 'Mes a mes', labels: meses.map(etiqueta), plan: serie(pM, meses), real: meses.map(k => (k in rM ? rM[k] : null)), proy: serie(yM, meses) },
+      anio: { titulo: 'Año a año (deuda a fin de año)', labels: years.map(String), plan: years.map(y => finAnio(pM, y)),
+        real: years.map(y => (y === Math.floor(kC / 12) ? dr.total : null)), proy: years.map(y => finAnio(yM, y)) }
+    }
+  };
+}
+
+// ================= CUENTAS COMPARTIDAS CON LA PAREJA =================
+// Dos bolsas: "Pagué yo" (mis gastos compartidos: ella me debe su parte) y "Pagó ella" (sus gastos: yo le debo mi parte).
+// Lo que le transfiero = lo que le debo − lo que me debe. Al transferir, "Saldar" cierra las bolsas.
+const HOJA_COMP = 'Compartidos';
+const COLS_COMP = ['ID', 'Fecha', 'Pagó', 'Descripción', 'Monto total', '% de la otra persona', 'Monto que se debe', 'Categoría', 'ID movimiento', 'Estado', 'Saldado el', 'Monto a dividir'];
+
+function hojaComp(ss) {
+  let h = ss.getSheetByName(HOJA_COMP);
+  if (!h) {
+    h = ss.insertSheet(HOJA_COMP); h.appendRow(COLS_COMP); h.setFrozenRows(1);
+    h.getRange('B:B').setNumberFormat('dd/mm/yyyy'); h.getRange('E:E').setNumberFormat('$#,##0'); h.getRange('G:G').setNumberFormat('$#,##0');
+    h.getRange('K:K').setNumberFormat('dd/mm/yyyy');
+  }
+  if (h.getLastColumn() < 12) { h.getRange(1, 12).setValue('Monto a dividir'); h.getRange('L:L').setNumberFormat('$#,##0'); }
+  return h;
+}
+
+function leerComp(ss) {
+  const h = hojaComp(ss), n = h.getLastRow() - 1;
+  if (n < 1) return [];
+  return h.getRange(2, 1, n, 12).getValues().map((r, i) => ({ fila: i + 2, id: String(r[0]), fecha: r[1], pago: String(r[2]), desc: String(r[3]), base: Number(r[11]) || Number(r[4]) || 0,
+    total: Number(r[4]) || 0, pct: Number(r[5]) || 0, debe: Number(r[6]) || 0, cat: String(r[7]), mov: String(r[8]), estado: String(r[9]) }));
+}
+
+function resumenCompartidos(ss) {
+  const comp = leerComp(ss), pend = comp.filter(c => c.estado === 'Pendiente');
+  const yo = pend.filter(c => c.pago === 'Yo'), ella = pend.filter(c => c.pago !== 'Yo');
+  const meDebe = yo.reduce((a, c) => a + c.debe, 0), leDebo = ella.reduce((a, c) => a + c.debe, 0);
+  const fmt = c => ({ id: c.id, fecha: Utilities.formatDate(new Date(c.fecha), TZ, 'dd/MM'), desc: c.desc, total: Math.round(c.total), base: Math.round(c.base), debe: Math.round(c.debe), pct: c.pct });
+  const marcados = {}; comp.forEach(c => { if (c.mov) marcados[c.mov] = c.estado === 'Excluido' ? '' : c.estado; });
+  // mis movimientos recientes que se pueden marcar como compartidos
+  const recientes = [], limite = new Date(Date.now() - 45 * 86400000);
+  movimientosConId(ss).forEach(m => {
+    if (!m.id || !(m.f >= limite) || ['Deuda', 'Ingreso', 'Ahorro', 'Educacion', 'Ajuste familiar'].indexOf(m.cat) >= 0 || esMovDePareja(m)) return;
+    recientes.push({ mov: m.id, fecha: Utilities.formatDate(m.f, TZ, 'dd/MM'), t: m.f.getTime(), desc: m.desc, monto: Math.round(m.monto), medio: m.medio, cat: m.cat, estado: marcados[m.id] || '' });
+  });
+  recientes.sort((a, b) => b.t - a.t);
+  const tot = arr => Math.round(arr.reduce((a, c) => a + c.total, 0));
+  return { pareja: NOMBRE_PAREJA, comp_yo: yo.map(fmt), comp_ella: ella.map(fmt), comp_me_debe: Math.round(meDebe), comp_le_debo: Math.round(leDebo),
+    comp_total_yo: tot(yo), comp_total_ella: tot(ella),
+    comp_transferir: Math.round(leDebo - meDebe), comp_recientes: recientes.slice(0, 40) };
+}
+
+// Movimientos con su ID de correo (columna J o, en filas antiguas, sacado del link de la columna I).
+function movimientosConId(ss) {
+  const hoja = ss.getSheetByName(HOJA), n = hoja.getLastRow() - 1;
+  if (n < 1) return [];
+  const rango = hoja.getRange(2, 1, n, 10), vs = rango.getValues(), fs = hoja.getRange(2, 9, n, 1).getFormulas();
+  return vs.map((r, i) => {
+    let id = String(r[9] || '');
+    if (!id) { const x = idDeCelda(fs[i][0], ''); if (/^[0-9a-f]{12,}$/.test(x)) id = x; }
+    return { fila: i + 2, f: new Date(r[0]), desc: String(r[3]), monto: Number(r[4]) || 0, medio: String(r[5]), cat: String(r[6]), nota: String(r[7] || ''), id, tieneJ: !!r[9] };
+  });
+}
+
+// Transferencias con la pareja (ida o vuelta): son el ajuste, no un gasto que se divide.
+function esMovDePareja(m) {
+  return /^Transferencia/.test(m.medio) && sinTildes(m.desc).toUpperCase().indexOf(sinTildes(NOMBRE_PAREJA).toUpperCase()) >= 0;
+}
+
+// Un gasto mío con categoría "Pareja" entra solo a la bolsa "Pagué yo" (50%), una vez.
+// Si lo quitas de la bolsa en la app queda "Excluido" y no vuelve a entrar.
+const PCT_PAREJA = 50, DIAS_PAREJA = 60;
+function sincronizarPareja(ss) {
+  ss = ss || SpreadsheetApp.openById(SPREADSHEET_ID);
+  const comp = leerComp(ss), ya = new Set(comp.filter(c => c.mov).map(c => c.mov));
+  const limite = new Date(Date.now() - DIAS_PAREJA * 86400000), hoja = ss.getSheetByName(HOJA), nuevos = [];
+  movimientosConId(ss).forEach(m => {
+    if (m.cat !== 'Pareja' || !(m.monto > 0) || !(m.f >= limite) || esMovDePareja(m)) return;
+    if (!m.id) m.id = 'fila-' + m.fila + '-' + m.f.getTime();
+    if (ya.has(m.id)) return;
+    if (!m.tieneJ && !/^fila-/.test(m.id)) hoja.getRange(m.fila, 10).setValue(m.id);   // deja el ID para no repetir
+    ya.add(m.id);
+    nuevos.push(['c-' + Date.now() + '-' + m.fila, m.f, 'Yo', m.desc + (m.nota ? ' · ' + m.nota : ''), m.monto, PCT_PAREJA,
+      Math.round(m.monto * PCT_PAREJA / 100), 'Pareja', m.id, 'Pendiente', '']);
+  });
+  if (nuevos.length) { const h = hojaComp(ss); h.getRange(h.getLastRow() + 1, 1, nuevos.length, 11).setValues(nuevos); }
+  return nuevos.length;
+}
+
+// Si llega una transferencia a la pareja (o un depósito de ella) por el monto que calcula la app, es el ajuste de cuentas:
+// la fila queda como "Ajuste familiar" y las bolsas se saldan solas.
+const TOL_AJUSTE = 10;
+function conciliarAjuste(filas) {
+  const ss = SpreadsheetApp.openById(SPREADSHEET_ID);
+  try { sincronizarPareja(ss); } catch (e) { Logger.log('Pareja: ' + e); }
+  const t = resumenCompartidos(ss).comp_transferir;
+  if (!t) return false;
+  const nombre = sinTildes(NOMBRE_PAREJA).toUpperCase();
+  for (const f of filas) {
+    if (sinTildes(String(f[3])).toUpperCase().indexOf(nombre) < 0) continue;
+    const monto = Number(f[4]) || 0, recibida = f[5] === 'Transferencia recibida';
+    if ((t > 0 && !recibida && Math.abs(monto - t) <= TOL_AJUSTE) || (t < 0 && recibida && Math.abs(monto + t) <= TOL_AJUSTE)) {
+      f[6] = 'Ajuste familiar';
+      f[7] = recibida ? NOMBRE_PAREJA + ' saldó las cuentas compartidas' : 'Saldo de cuentas compartidas: coincide con lo calculado';
+      return f[0];
+    }
+  }
+  return false;
+}
+
+function baseOk(v, total) { if (v == null || v === '') return total; const x = Math.round(Number(v)); return x > 0 && x <= total ? x : null; }
+function pctOk(v) { const p = Number(v); return isFinite(p) && p > 0 && p <= 100 ? p : 50; }
+
+function compartirMov(b) {
+  const ss = SpreadsheetApp.openById(SPREADSHEET_ID), mov = String(b.mov || '');
+  if (leerComp(ss).some(c => c.mov === mov && c.estado === 'Pendiente')) return { error: 'ya está marcado' };
+  const m = movimientosConId(ss).find(x => x.id === mov); if (!mov || !m) return { error: 'no encontré ese movimiento' };
+  if (!m.tieneJ) ss.getSheetByName(HOJA).getRange(m.fila, 10).setValue(mov);
+  // base = la parte del gasto que se divide (ej. solo una parte del total); el monto total queda igual para la trazabilidad
+  const pct = pctOk(b.pct), total = m.monto, base = baseOk(b.base, total);
+  if (base === null) return { error: 'el monto a dividir debe ser entre $1 y el total' };
+  hojaComp(ss).appendRow(['c-' + Date.now(), m.f, 'Yo', m.desc + (m.nota ? ' · ' + m.nota : ''), total, pct, Math.round(base * pct / 100), m.cat, mov, 'Pendiente', '', base]);
+  return { ok: true, debe: Math.round(base * pct / 100) };
+}
+
+function descompartir(b) {
+  const ss = SpreadsheetApp.openById(SPREADSHEET_ID), c = leerComp(ss).find(x => (x.id === String(b.id) || (b.mov && x.mov === String(b.mov))) && x.estado === 'Pendiente');
+  if (!c) return { error: 'no está pendiente' };
+  if (c.mov) hojaComp(ss).getRange(c.fila, 10).setValue('Excluido');   // un gasto "Pareja" quitado a mano no vuelve a entrar
+  else hojaComp(ss).deleteRow(c.fila);
+  return { ok: true };
+}
+
+function gastoPareja(b) {
+  const monto = Math.round(Number(b.monto)), desc = String(b.desc || '').replace(/[\r\n\t]/g, ' ').trim().slice(0, 100);
+  if (!(monto > 0) || monto > 50000000) return { error: 'monto inválido' };
+  if (!desc) return { error: 'falta la descripción' };
+  const pct = pctOk(b.pct), cat = CATEGORIAS.indexOf(b.categoria) >= 0 ? b.categoria : 'Alimentacion';
+  const f = new Date(), dia = new Date(f.getFullYear(), f.getMonth(), f.getDate());
+  hojaComp(SpreadsheetApp.openById(SPREADSHEET_ID)).appendRow(['c-' + Date.now(), dia, NOMBRE_PAREJA, desc, monto, pct, Math.round(monto * pct / 100), cat, '', 'Pendiente', '']);
+  return { ok: true };
+}
+
+function saldar(motivo) {
+  const ss = SpreadsheetApp.openById(SPREADSHEET_ID), h = hojaComp(ss), comp = leerComp(ss), hoy = new Date();
+  let n = 0; comp.forEach(c => { if (c.estado === 'Pendiente') { h.getRange(c.fila, 10, 1, 2).setValues([['Saldado', hoy]]); n++; } });
+  return { ok: true, saldados: n };
+}
+
+function doPost(e) {
+  let b = {};
+  try { b = JSON.parse(e.postData.contents); } catch (err) { return json({ error: 'cuerpo inválido' }); }
+  if (!claveOk(b.k)) return json({ error: 'sin acceso' });
+  const lock = LockService.getScriptLock(); if (!lock.tryLock(20000)) return json({ error: 'ocupado, intenta de nuevo' });
+  try {
+    if (b.accion === 'agregar') return json(agregarManual(b));
+    if (b.accion === 'categorizar') return json(categorizarFila(b));
+    if (b.accion === 'saldos') return json(guardarSaldos(b));
+    if (b.accion === 'compartir') return json(compartirMov(b));
+    if (b.accion === 'descompartir') return json(descompartir(b));
+    if (b.accion === 'gastoPareja') return json(gastoPareja(b));
+    if (b.accion === 'saldar') return json(saldar('Manual (app)'));
+    return json({ error: 'acción desconocida' });
+  } finally { lock.releaseLock(); }
+}
+
+function agregarManual(b) {
+  const monto = Math.round(Number(b.monto));
+  const desc = String(b.desc || '').replace(/[\r\n\t]/g, ' ').trim().slice(0, 100);
+  const medio = MEDIOS.indexOf(b.medio) >= 0 ? b.medio : 'Efectivo';
+  if (!(monto > 0) || monto > 50000000) return { error: 'monto inválido' };
+  if (!desc) return { error: 'falta la descripción' };
+  const f = new Date();
+  const x = { f: new Date(f.getFullYear(), f.getMonth(), f.getDate()), hora: '', desc, monto,
+    medio: medio === 'Ingreso' ? 'Transferencia' : medio, tipo: medio === 'Ingreso' ? 'Ingreso' : 'Compra' };
+  let cat = CATEGORIAS.indexOf(b.categoria) >= 0 ? b.categoria : categorizar(x);
+  if (medio === 'Efectivo' && cat === SIN_CATEGORIA) cat = 'Discrecional';
+  const sig = new Date(x.f.getTime() + 86400000), ciclo = new Date(sig.getFullYear(), sig.getMonth(), 1);
+  const hm = Utilities.formatDate(f, TZ, 'HH:mm').split(':');
+  const fila = [x.f, (Number(hm[0]) * 60 + Number(hm[1])) / 1440, ciclo, desc, monto, x.medio, cat, 'Manual (app)', '', 'manual-' + f.getTime()];
+  const hoja = SpreadsheetApp.openById(SPREADSHEET_ID).getSheetByName(HOJA);
+  hoja.getRange(hoja.getLastRow() + 1, 1, 1, 10).setValues([fila]);
+  // Categoría Pareja: entra de una vez a "Pagué yo" con el % elegido en la app (la sincronización no lo repite: mismo ID)
+  if (cat === 'Pareja' && x.tipo === 'Compra') {
+    const pct = pctOk(b.pct), debe = Math.round(monto * pct / 100);
+    hojaComp(SpreadsheetApp.openById(SPREADSHEET_ID)).appendRow(['c-' + f.getTime(), x.f, 'Yo', desc, monto, pct, debe, 'Pareja', fila[9], 'Pendiente', '']);
+    return { ok: true, categoria: cat, bolsa: debe };
+  }
+  return { ok: true, categoria: cat };
+}
+
+function categorizarFila(b) {
+  const fila = Number(b.fila), cat = String(b.categoria || '');
+  if (CATEGORIAS.indexOf(cat) < 0) return { error: 'categoría inválida' };
+  const hoja = SpreadsheetApp.openById(SPREADSHEET_ID).getSheetByName(HOJA);
+  if (!(fila >= 2 && fila <= hoja.getLastRow())) return { error: 'fila inválida' };
+  const r = hoja.getRange(fila, 1, 1, 8).getValues()[0];
+  if (r[6] !== SIN_CATEGORIA || String(r[3]) !== String(b.desc)) return { error: 'esa fila cambió, actualiza la lista' };
+  hoja.getRange(fila, 7, 1, 2).setValues([[cat, r[7] === 'Asignar categoría a mano' ? '' : r[7]]]);
+  return { ok: true };
+}
+
+function guardarSaldos(b) {
+  const n = (v, dec) => { const x = dec ? Math.round(Number(v) * 100) / 100 : Math.round(Number(v)); return isFinite(x) && x >= 0 && x < 1e9 ? x : null; };
+  const v = { cuenta: n(b.cuenta), linea: n(b.linea), visa: n(b.visa), visaUsd: n(b.visaUsd, true), cmr: n(b.cmr) };
+  if (Object.keys(v).some(k => v[k] === null)) return { error: 'revisa los montos' };
+  const w = SpreadsheetApp.openById(SPREADSHEET_ID).getSheetByName('Widget');
+  w.getRange('B21').setValue(v.cuenta);
+  w.getRange('B23').setValue(new Date());
+  w.getRange('B43').setValue(v.linea);       // Línea usada (por pagar)
+  w.getRange('B45').setValue(v.visa);        // Visa nacional por pagar
+  w.getRange('B47').setValue(v.visaUsd);     // Visa internacional por pagar (USD)
+  w.getRange('B48').setValue(v.cmr);         // CMR por pagar
+  return { ok: true };
+}
