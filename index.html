@@ -233,7 +233,7 @@
 
   // Auto-actualización: el ícono de la pantalla de inicio guarda su propia copia de la página.
   // Al abrir, compara esta versión con la publicada en GitHub y, si cambió, recarga sin caché.
-  var VERSION = '2026-12-28.5';
+  var VERSION = '2026-12-29.1';
   function revisarVersion() {
     fetch('index.html?nocache=' + Date.now(), { cache: 'no-store' }).then(function (r) { return r.text(); }).then(function (t) {
       var m = t.match(/var VERSION = '([^']+)'/);
@@ -403,7 +403,8 @@
       '. Cuando llegue una transferencia por este monto, queda como "Ajuste familiar" y las cuentas se saldan solas.';
     $('pSaldar').disabled = !(d.comp_yo || []).length && !(d.comp_ella || []).length;
     var item = function (c, quien) {
-      return '<div class="row"><span>' + esc(c.desc) + '<br><span class="sub">' + esc(c.fecha) + ' · le corresponde ' + c.pct + '% = ' + money(c.debe) + '</span></span>' +
+      var parte = c.base && c.base < c.total ? ' · se divide ' + money(c.base) : '';
+      return '<div class="row"><span>' + esc(c.desc) + '<br><span class="sub">' + esc(c.fecha) + parte + ' · le corresponde ' + c.pct + '% = ' + money(c.debe) + '</span></span>' +
         '<span style="display:flex;align-items:center;gap:10px"><b>' + money(c.total) + '</b><button class="chip" data-quitar="' + esc(c.id) + '" aria-label="Quitar">✕</button></span></div>';
     };
     var tot = function (t) { return '<div class="row"><span class="label">Total de la bolsa</span><b>' + money(t) + '</b></div>'; };
@@ -411,22 +412,46 @@
     $('yLista').innerHTML = (d.comp_yo || []).length ? tot(d.comp_total_yo) + d.comp_yo.map(item).join('') : '<p class="sub">Aún no marcas gastos tuyos como compartidos.</p>';
     $('rLista').innerHTML = (d.comp_recientes || []).map(function (r) {
       var btn = r.estado === 'Pendiente' ? '<button class="chip on" data-desc-mov="' + esc(r.mov) + '">Compartido ✓</button>'
-        : r.estado === 'Saldado' ? '<span class="sub">Saldado</span>' : '<button class="chip" data-mov="' + esc(r.mov) + '">Compartir</button>';
+        : r.estado === 'Saldado' ? '<span class="sub">Saldado</span>' : '<button class="chip" data-abrir="' + esc(r.mov) + '" data-total="' + r.monto + '">Compartir</button>';
       return '<div class="row"><span>' + esc(r.desc) + '<br><span class="sub">' + esc(r.fecha) + ' · ' + esc(r.medio) + ' · ' + esc(r.cat) + '</span></span>' +
-        '<span style="display:flex;align-items:center;gap:10px"><b>' + money(r.monto) + '</b>' + btn + '</span></div>';
+        '<span style="display:flex;align-items:center;gap:10px"><b>' + money(r.monto) + '</b>' + btn + '</span></div>' +
+        '<div class="hidden" data-panel="' + esc(r.mov) + '" style="padding:0 0 12px">' +
+        '<label style="margin-top:0">Monto a dividir (resta lo que no le corresponde)</label>' +
+        '<input class="money" inputmode="numeric" data-base="' + esc(r.mov) + '" value="' + money(r.monto) + '" style="background:var(--fill)">' +
+        '<p class="sub" data-calc="' + esc(r.mov) + '"></p>' +
+        '<div style="display:flex;gap:8px"><button class="chip on" data-mov="' + esc(r.mov) + '" style="flex:1">Agregar a mi bolsa</button><button class="chip" data-cerrar="' + esc(r.mov) + '">Cancelar</button></div></div>';
     }).join('') || '<p class="sub">No hay movimientos recientes.</p>';
     if ($('eCat').options.length < 2) $('eCat').innerHTML = (d.categorias || []).map(function (c) { return '<option' + (c === 'Alimentacion' ? ' selected' : '') + '>' + esc(c) + '</option>'; }).join('');
   }
   function accion(body, ok) {
     return api(body).then(function (r) { if (r.error) throw new Error(r.error); toast(ok); return cargar(true); }).catch(function (e) { toast(e.message); });
   }
+  function q(attr, mov) { return $('rLista').querySelector('[' + attr + '="' + (window.CSS && CSS.escape ? CSS.escape(mov) : mov) + '"]'); }
+  function panel(mov) { return q('data-panel', mov); }
+  function calcParte(mov) {
+    var inp = q('data-base', mov), out = q('data-calc', mov); if (!inp || !out) return;
+    var base = num(inp.value), total = Number(q('data-abrir', mov).dataset.total), nom = (data && data.pareja) || 'la otra persona';
+    out.textContent = !base ? '' : base > total ? 'No puede ser más que el gasto (' + money(total) + ').' :
+      'Se divide ' + money(base) + (base < total ? ' (quedan ' + money(total - base) + ' solo tuyos)' : '') + ' · ' + nom + ' te debe ' + pct + '% = ' + money(Math.round(base * pct / 100));
+  }
+  $('rLista').addEventListener('input', function (e) {
+    var m = e.target.dataset.base; if (!m) return;
+    var v = num(e.target.value); e.target.value = v ? money(v) : ''; calcParte(m);
+  });
   $('pPct').addEventListener('click', function (e) {
     var b = e.target.closest('button'); if (!b) return; pct = Number(b.dataset.p);
     [].forEach.call($('pPct').children, function (c) { c.classList.toggle('on', c === b); });
+    [].forEach.call($('rLista').querySelectorAll('[data-panel]'), function (pn) { if (!pn.classList.contains('hidden')) calcParte(pn.dataset.panel); });
   });
   $('v-pareja').addEventListener('click', function (e) {
     var b = e.target.closest('button'); if (!b) return;
-    if (b.dataset.mov) { b.disabled = true; accion({ accion: 'compartir', mov: b.dataset.mov, pct: pct }, 'Agregado a tu bolsa (' + pct + '%)'); }
+    if (b.dataset.abrir) { var pn = panel(b.dataset.abrir); pn.classList.remove('hidden'); calcParte(b.dataset.abrir); }
+    else if (b.dataset.cerrar) { panel(b.dataset.cerrar).classList.add('hidden'); }
+    else if (b.dataset.mov) {
+      var base = num(q('data-base', b.dataset.mov).value), total = Number(q('data-abrir', b.dataset.mov).dataset.total);
+      if (!base || base > total) return toast('El monto a dividir debe ser entre $1 y ' + money(total));
+      b.disabled = true; accion({ accion: 'compartir', mov: b.dataset.mov, pct: pct, base: base }, 'Agregado: te deben ' + money(Math.round(base * pct / 100)));
+    }
     else if (b.dataset.descMov) { b.disabled = true; accion({ accion: 'descompartir', mov: b.dataset.descMov }, 'Quitado de tu bolsa'); }
     else if (b.dataset.quitar) { b.disabled = true; accion({ accion: 'descompartir', id: b.dataset.quitar }, 'Quitado'); }
   });
