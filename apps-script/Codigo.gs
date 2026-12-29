@@ -57,7 +57,7 @@ const MESES = {enero:1, febrero:2, marzo:3, abril:4, mayo:5, junio:6, julio:7, a
 
 // [patrón, categoría] — gana la primera que calce (texto sin tildes y en mayúsculas)
 // El orden importa: Delivery va antes que Transporte porque "UBER EATS" contiene "UBER".
-// Las reglas propias (Config.gs) van primero.
+// Respaldo: solo se usan si la hoja Config no tiene reglas.
 const REGLAS_GENERALES = [
   [/ENTEL/, 'Teléfono'],
   [/ANTHROPIC|CLAUDE|APPLE|GOOGLE|CONSENSUS|NETFLIX|SPOTIFY/, 'Suscripcion'],
@@ -79,7 +79,8 @@ const REGLAS_GENERALES = [
 const SIN_CATEGORIA = 'Sin categoría';
 const AVISAR_POR_CORREO = true;
 const urlPlanilla = () => 'https://docs.google.com/spreadsheets/d/' + SPREADSHEET_ID + '/edit';
-const reglas = () => config().reglas.concat(REGLAS_GENERALES);
+// Las reglas se editan en la hoja Config; las del código son solo respaldo si esa hoja no tiene reglas.
+const reglas = () => config().reglas.length ? config().reglas : REGLAS_GENERALES;
 const nombreParejaUp = () => sinTildes(config().pareja).toUpperCase();
 const esArriendo = m => m !== '' && m >= config().arriendo[0] && m <= config().arriendo[1];
 
