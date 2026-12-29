@@ -1,13 +1,111 @@
-# mi-plata
+# Mi plata
 
-App web personal de finanzas (`index.html`, GitHub Pages) y su backend en Google Apps Script (`apps-script/`).
+App web personal para salir de deudas sin generar deuda nueva, sabiendo en todo momento:
 
-## Apps Script
+- cuánta plata propia hay (no prestada),
+- cuánto se debe en cada tarjeta y en la línea de crédito,
+- si el plan de pago de deudas va a tiempo o cuánto se atrasa la fecha meta con los desvíos,
+- en qué categorías se está desviando el gasto del plan del mes.
 
-- `apps-script/Codigo.gs`: lógica (lectura de correos, categorías, API de la app). Sin datos personales.
-- `apps-script/Config.gs`: solo el ID de la planilla. No se versiona; ver `Config.example.gs`.
-- Los demás datos personales (nombres, medios de pago, reglas propias) están en la hoja `Config` de la planilla.
-- Al subir cambios en `apps-script/`, GitHub Actions (`.github/workflows/apps-script.yml`) publica el código con `clasp`
-  y actualiza la misma implementación de la app web, así la URL no cambia.
+> Este README es la versión pública de los requisitos. Los datos personales (planilla, nombres, tarjetas, montos) no están en el repo.
 
-Secrets necesarios: `CLASPRC_JSON`, `SCRIPT_ID`, `DEPLOYMENT_ID`, `SPREADSHEET_ID`.
+## Arquitectura
+
+| Pieza | Dónde vive | Qué hace |
+|---|---|---|
+| Planilla de Google Sheets | Google Drive (ID en el secret `SPREADSHEET_ID`) | Fuente de verdad: movimientos, plan, saldos, cálculos |
+| Apps Script | `apps-script/` en este repo | Lee Gmail cada 1 minuto, carga movimientos, expone la API JSON |
+| App web | `index.html`, publicado con GitHub Pages | Interfaz en el iPhone (ícono en la pantalla de inicio) |
+
+### Apps Script
+
+- `Codigo.gs`: lógica, sin datos personales. `Config.gs` (no versionado, ver `Config.example.gs`): solo `SPREADSHEET_ID`. `appsscript.json`: manifiesto.
+- Los demás datos personales viven en la hoja **Config** de la planilla y se leen en cada ejecución: nombre de la pareja, medios de pago, rango del arriendo, monto del internet y **todas las reglas de categoría** (patrón | categoría, en orden: gana la primera que calce). Las reglas del código son solo respaldo si esa hoja está vacía.
+- **Publicación automática**: al hacer push a `main` con cambios en `apps-script/`, la Action "Publicar Apps Script" arma `Config.gs` y `.clasp.json` desde los secrets, hace `clasp push` (clasp 2.4.2) y `clasp deploy --deploymentId`. Actualiza la **misma** implementación: la URL `/exec` y la clave no cambian.
+- Secrets: `CLASPRC_JSON` (login de clasp), `SCRIPT_ID`, `DEPLOYMENT_ID`, `SPREADSHEET_ID`.
+- El trigger de cada minuto usa el código guardado; la app web usa la versión implementada.
+
+## Datos de entrada
+
+**Automáticos (correo, cada 1 minuto)**: compras con débito y tarjeta de crédito, giros, transferencias hechas y recibidas, pagos de línea y tarjetas, cuotas de créditos, pagos de comercios, compras con CMR en falabella.com y Mercado Pago. Cada movimiento guarda el ID del correo para no duplicar.
+
+**Se registran en la app**: sueldo, compras con CMR en tienda física, efectivo. Las compras en dólares llegan sin monto en pesos.
+
+**Saldos del banco** (pestaña Saldos): cuenta corriente, línea usada, tarjeta nacional e internacional (US$), CMR. Se anotan después de pagar una tarjeta o cuando llega el sueldo.
+
+## Reglas de negocio
+
+- **Plata propia** = cuenta corriente − compras con tarjeta desde la última anotación de saldos. Negativo = deuda nueva.
+- **Crédito disponible** (línea + cupos) es plata prestada: se muestra aparte, nunca como saldo.
+- **Por pagar por producto** = lo anotado + compras con ese medio − pagos a ese producto.
+- **Semáforo**: rojo si hay deuda nueva o la plata propia es ≤ 0; ámbar si el gasto va más rápido que el ritmo del mes (5% de tolerancia); verde si va dentro del plan.
+- **Ciclo** = mes del sueldo: un movimiento pertenece al ciclo del mes de (fecha + 1 día).
+
+### Plan de deudas
+
+- Método avalancha: primero la deuda con mayor tasa, respetando el pago mínimo de la tarjeta y pagando siempre el interés de la línea.
+- Disponible para deudas = sueldo − gastos de vida − cuotas fijas.
+- **Proyección "si sigues así"**: la misma simulación, partiendo de la deuda real de hoy y con el gasto de vida real del mes. Muestra cuántos meses se atrasa (o adelanta) la fecha meta.
+
+### Categorías
+
+Vivienda, Bodega, Alimentacion, Delivery, Transporte, Farmacia, Salud, Educacion, Deuda, Teléfono, Suscripcion, Pareja, Ajuste familiar, Peluquería, Discrecional, Efectivo, Otro, Ingreso, Ahorro, **Sin categoría**.
+
+- Lo que ninguna regla reconoce queda "Sin categoría", llega un correo de aviso y aparece en la pestaña Revisar.
+- Las transferencias a la pareja por el monto del arriendo o del internet se clasifican como Vivienda; el resto, Pareja.
+- Una corrección manual de categoría nunca se sobrescribe.
+
+### Cuentas compartidas con la pareja
+
+- Dos bolsas en la hoja **Compartidos**: **"Pagué yo"** (ella me debe su parte) y **"Pagó ella"** (yo le debo mi parte). Cada gasto guarda el monto total y el % que le corresponde a la otra persona (50% por defecto).
+- **Transferencia = lo que le debo − lo que me debe.** Si es negativo, ella me debe.
+- **Categoría "Pareja" = gasto mío que se divide**: entra sola a "Pagué yo" al 50%. Si se quita de la bolsa queda "Excluido" y no vuelve a entrar.
+- Al registrar con categoría Pareja se elige el %; al compartir un movimiento se puede indicar el **monto a dividir** cuando parte del gasto es solo mío. El movimiento nunca se duplica.
+- **Ajuste familiar automático**: si llega una transferencia por el monto calculado (tolerancia $10), queda como "Ajuste familiar" y las bolsas se saldan solas. También hay un botón para saldar a mano.
+
+## API (Apps Script)
+
+- `GET ?k=CLAVE` → resumen: valores del widget, gastos sin categoría, plan vs real, curvas de deuda, cuentas compartidas.
+- `POST {k, accion, ...}` con `Content-Type: text/plain`:
+  - `agregar`: monto, desc, medio, categoria (opcional), pct (con categoría Pareja).
+  - `categorizar`: fila, desc, categoria.
+  - `saldos`: cuenta, linea, visa, visaUsd, cmr.
+  - `compartir`: mov, pct, base (opcional). `descompartir`: id o mov. `gastoPareja`: monto, desc, categoria, pct. `saldar`.
+- Sin la clave correcta no lee ni escribe nada. La clave vive en las propiedades del script y en el teléfono, nunca en el repo.
+
+## App (`index.html`)
+
+1. **Inicio**: botón a la planilla, plata propia + semáforo, "¿Puedo comprarlo?", por pagar por producto, plan para salir de deudas (gráfico Día / Mes / Año con Plan, Real y Si sigues así), dónde te desvías.
+2. **Registrar**: monto, descripción, medio, categoría; con Pareja, el % de la bolsa.
+3. **Revisar**: gastos sin categoría para asignarla.
+4. **Pareja**: monto a transferir, bolsas, gastos de ella, marcar movimientos como compartidos, saldar.
+5. **Saldos**: estimado según los correos + formulario para corregir con el banco.
+
+Reglas técnicas: un solo archivo, sin dependencias externas; estilo iOS (claro y oscuro); al cambiar la app se sube `VERSION` y el ícono se actualiza solo; la conexión (URL + clave) se guarda solo en el teléfono.
+
+## Planilla: hojas
+
+| Hoja | Uso |
+|---|---|
+| Movimientos | Una fila por movimiento |
+| Resumen Mes | Gasto vs presupuesto por categoría, plata real, simulador |
+| Plan | Parámetros y simulación del plan de deudas |
+| Supuestos | Presupuestos por categoría |
+| Calendario | Día del ciclo en que cae cada gasto del plan |
+| Widget | Valores que leen la app y el widget |
+| Historial | Foto diaria de la deuda |
+| Compartidos | Bolsas de gastos compartidos |
+| Config | Datos personales y reglas de categoría que lee el script |
+
+## Backlog
+
+- [ ] Costo de cada compra en días de atraso de la salida de deudas.
+- [ ] Recordatorios de pago de tarjetas y de revisar saldos el día del sueldo.
+- [ ] Botón "Llegó el sueldo".
+- [ ] Compras en dólares convertidas con el dólar del día.
+- [ ] Arriendo recalculado con la UF del mes.
+- [ ] Cierre mensual automático por correo.
+- [ ] Corregir cualquier movimiento desde la app.
+- [ ] Aviso al teléfono cuando la plata propia pase a negativo o cambie el semáforo.
+- [ ] Funcionar sin conexión con los últimos datos.
+- [ ] Revisión de suscripciones.
