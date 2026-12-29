@@ -5,7 +5,7 @@
 #   CLASPRC_JSON   contenido de ~/.clasprc.json después de `npx @google/clasp@2.4.2 login`
 #   SCRIPT_ID      ID del proyecto de Apps Script (Configuración del proyecto > IDs)
 #   DEPLOYMENT_ID  ID de la implementación de la app web (Gestionar implementaciones)
-#   SCRIPT_CONFIG  contenido completo de apps-script/Config.gs (datos personales)
+#   SPREADSHEET_ID ID de la planilla (el resto de los datos personales está en su hoja Config)
 name: Publicar Apps Script
 
 on:
@@ -38,13 +38,13 @@ jobs:
         env:
           CLASPRC_JSON: ${{ secrets.CLASPRC_JSON }}
           SCRIPT_ID: ${{ secrets.SCRIPT_ID }}
-          SCRIPT_CONFIG: ${{ secrets.SCRIPT_CONFIG }}
+          SPREADSHEET_ID: ${{ secrets.SPREADSHEET_ID }}
         run: |
-          test -n "$CLASPRC_JSON" && test -n "$SCRIPT_ID" && test -n "$SCRIPT_CONFIG" || { echo "Faltan secrets"; exit 1; }
+          test -n "$CLASPRC_JSON" && test -n "$SCRIPT_ID" && test -n "$SPREADSHEET_ID" || { echo "Faltan secrets"; exit 1; }
           umask 077
           printf '%s' "$CLASPRC_JSON" > ~/.clasprc.json
           printf '{"scriptId":"%s","rootDir":"apps-script"}' "$SCRIPT_ID" > .clasp.json
-          printf '%s\n' "$SCRIPT_CONFIG" > apps-script/Config.gs
+          printf "const SPREADSHEET_ID = '%s';\n" "$SPREADSHEET_ID" > apps-script/Config.gs
           rm -f apps-script/Config.example.gs
 
       - name: Revisar sintaxis

@@ -1,13 +1,3 @@
-// Config.gs — datos personales del script. Copia este archivo como Config.gs con tus datos.
-// En GitHub, el contenido completo de este archivo va en el secret SCRIPT_CONFIG.
+// Config.gs — solo el ID de la planilla. NO se sube al repo (está en .gitignore).
+// En GitHub lo arma la Action desde el secret SPREADSHEET_ID. El resto de los datos va en la hoja "Config" de la planilla.
 const SPREADSHEET_ID = 'TU_ID_DE_PLANILLA';
-const NOMBRE_PAREJA = 'Nombre';
-const MEDIOS = ['Debito', 'Transferencia', 'Visa 0000', 'CMR 0000', 'Efectivo', 'Ingreso'];
-// Reglas de categoría propias (se revisan antes que las generales). Texto sin tildes y en mayúsculas.
-const REGLAS_PROPIAS = [
-  [/MI UNIVERSIDAD/, 'Educacion'],
-  [/MI PELUQUERIA/, 'Peluquería'],
-];
-// Transferencias a la pareja: rango del arriendo y monto del internet
-const PAREJA_ARRIENDO = [200000, 260000];
-const PAREJA_INTERNET = 10000;

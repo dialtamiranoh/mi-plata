@@ -17,9 +17,10 @@
  *
  * Uso: ejecuta una vez instalar(). Corre sola cada minuto. probar() muestra lo que cargaría sin escribir.
  *
- * Los datos personales NO están aquí: viven en Config.gs (SPREADSHEET_ID, NOMBRE_PAREJA, MEDIOS,
- * REGLAS_PROPIAS, PAREJA_ARRIENDO, PAREJA_INTERNET). GitHub Actions lo arma desde el secret SCRIPT_CONFIG.
- * Ver Config.example.gs.
+ * Los datos personales NO están aquí:
+ *  - Config.gs solo define SPREADSHEET_ID (GitHub Actions lo arma desde el secret SPREADSHEET_ID).
+ *  - Todo lo demás (nombre de la pareja, medios de pago, arriendo, internet, reglas propias) se lee
+ *    de la hoja "Config" de la planilla: se edita ahí, sin tocar el código.
  */
 
 const HOJA = 'Movimientos';
@@ -78,9 +79,35 @@ const REGLAS_GENERALES = [
 const SIN_CATEGORIA = 'Sin categoría';
 const AVISAR_POR_CORREO = true;
 const urlPlanilla = () => 'https://docs.google.com/spreadsheets/d/' + SPREADSHEET_ID + '/edit';
-const reglas = () => (typeof REGLAS_PROPIAS !== 'undefined' ? REGLAS_PROPIAS : []).concat(REGLAS_GENERALES);
-const nombreParejaUp = () => sinTildes(NOMBRE_PAREJA).toUpperCase();
-const esArriendo = m => m !== '' && m >= PAREJA_ARRIENDO[0] && m <= PAREJA_ARRIENDO[1];
+const reglas = () => config().reglas.concat(REGLAS_GENERALES);
+const nombreParejaUp = () => sinTildes(config().pareja).toUpperCase();
+const esArriendo = m => m !== '' && m >= config().arriendo[0] && m <= config().arriendo[1];
+
+// Hoja "Config" de la planilla: pares clave | valor y, bajo la fila "Patrón", las reglas propias (patrón | categoría).
+// Se lee una vez por ejecución.
+const HOJA_CONFIG = 'Config';
+let _cfg = null;
+function config() {
+  if (_cfg) return _cfg;
+  const h = SpreadsheetApp.openById(SPREADSHEET_ID).getSheetByName(HOJA_CONFIG);
+  const kv = {}, reglasPropias = [];
+  let enReglas = false;
+  (h ? h.getRange('A1:B100').getValues() : []).forEach(r => {
+    const a = String(r[0]).trim(), b = r[1];
+    if (!a) return;
+    if (/^patr[oó]n$/i.test(a)) { enReglas = true; return; }
+    if (!enReglas) { kv[a] = b; return; }
+    if (String(b).trim()) { try { reglasPropias.push([new RegExp(a), String(b).trim()]); } catch (e) { Logger.log('Regla inválida en Config: ' + a); } }
+  });
+  _cfg = {
+    pareja: String(kv.nombre_pareja || 'Pareja').trim(),
+    medios: String(kv.medios || 'Debito, Transferencia, Efectivo, Ingreso').split(',').map(x => x.trim()).filter(Boolean),
+    arriendo: [Number(kv.arriendo_min) || Infinity, Number(kv.arriendo_max) || -Infinity],
+    internet: Number(kv.internet) || -1,
+    reglas: reglasPropias,
+  };
+  return _cfg;
+}
 
 // Correo a ti mismo (llega como notificación de Gmail en el iPhone).
 function avisarSinCategoria(filas) {
@@ -362,7 +389,7 @@ function categorizar(x) {
   if (x.tipo === 'Fallido') return /VISA|LINEA|CONSUMO|CMR/.test(d) ? 'Deuda' : 'Otro';
   if (d.indexOf(nombreParejaUp()) >= 0) {
     if (esArriendo(x.monto)) return 'Vivienda';
-    if (x.monto === PAREJA_INTERNET) return 'Vivienda';
+    if (x.monto === config().internet) return 'Vivienda';
     if (x.monto !== '' && x.monto <= 1000) return 'Otro';
     return 'Pareja';
   }
@@ -373,10 +400,10 @@ function categorizar(x) {
 function nota(x, cat) {
   if (x.notaExtra) return x.notaExtra;
   const d = sinTildes(x.desc).toUpperCase();
-  if (x.tipo === 'Ingreso' && d.indexOf(nombreParejaUp()) >= 0) return 'De ' + NOMBRE_PAREJA;
+  if (x.tipo === 'Ingreso' && d.indexOf(nombreParejaUp()) >= 0) return 'De ' + config().pareja;
   if (d.indexOf(nombreParejaUp()) >= 0) {
     if (esArriendo(x.monto)) return 'Arriendo';
-    if (x.monto === PAREJA_INTERNET) return 'Internet';
+    if (x.monto === config().internet) return 'Internet';
     if (cat === 'Pareja') return 'Ajuste o luz: revisar';
   }
   if (/FINTOC|VENTIPAY|FLOID|KHIPU|ETPAY/.test(d)) return 'Pago via pasarela: revisar a que corresponde';
@@ -457,7 +484,7 @@ function resumen() {
   const lk = LockService.getScriptLock();
   if (lk.tryLock(5000)) { try { sincronizarPareja(ss); } catch (e) { Logger.log('Pareja: ' + e); } finally { lk.releaseLock(); } }
   Object.assign(d, resumenCompartidos(ss));
-  d.categorias = CATEGORIAS; d.medios = MEDIOS;
+  d.categorias = CATEGORIAS; d.medios = config().medios;
   d.url_planilla = urlPlanilla();   // la app lo usa para el botón "Abrir planilla" (no queda en el repo público)
   d.generado = Utilities.formatDate(new Date(), TZ, 'dd/MM HH:mm');
   return d;
@@ -627,7 +654,7 @@ function resumenCompartidos(ss) {
   });
   recientes.sort((a, b) => b.t - a.t);
   const tot = arr => Math.round(arr.reduce((a, c) => a + c.total, 0));
-  return { pareja: NOMBRE_PAREJA, comp_yo: yo.map(fmt), comp_ella: ella.map(fmt), comp_me_debe: Math.round(meDebe), comp_le_debo: Math.round(leDebo),
+  return { pareja: config().pareja, comp_yo: yo.map(fmt), comp_ella: ella.map(fmt), comp_me_debe: Math.round(meDebe), comp_le_debo: Math.round(leDebo),
     comp_total_yo: tot(yo), comp_total_ella: tot(ella),
     comp_transferir: Math.round(leDebo - meDebe), comp_recientes: recientes.slice(0, 40) };
 }
@@ -646,7 +673,7 @@ function movimientosConId(ss) {
 
 // Transferencias con la pareja (ida o vuelta): son el ajuste, no un gasto que se divide.
 function esMovDePareja(m) {
-  return /^Transferencia/.test(m.medio) && sinTildes(m.desc).toUpperCase().indexOf(sinTildes(NOMBRE_PAREJA).toUpperCase()) >= 0;
+  return /^Transferencia/.test(m.medio) && sinTildes(m.desc).toUpperCase().indexOf(sinTildes(config().pareja).toUpperCase()) >= 0;
 }
 
 // Un gasto mío con categoría "Pareja" entra solo a la bolsa "Pagué yo" (50%), una vez.
@@ -677,13 +704,13 @@ function conciliarAjuste(filas) {
   try { sincronizarPareja(ss); } catch (e) { Logger.log('Pareja: ' + e); }
   const t = resumenCompartidos(ss).comp_transferir;
   if (!t) return false;
-  const nombre = sinTildes(NOMBRE_PAREJA).toUpperCase();
+  const nombre = sinTildes(config().pareja).toUpperCase();
   for (const f of filas) {
     if (sinTildes(String(f[3])).toUpperCase().indexOf(nombre) < 0) continue;
     const monto = Number(f[4]) || 0, recibida = f[5] === 'Transferencia recibida';
     if ((t > 0 && !recibida && Math.abs(monto - t) <= TOL_AJUSTE) || (t < 0 && recibida && Math.abs(monto + t) <= TOL_AJUSTE)) {
       f[6] = 'Ajuste familiar';
-      f[7] = recibida ? NOMBRE_PAREJA + ' saldó las cuentas compartidas' : 'Saldo de cuentas compartidas: coincide con lo calculado';
+      f[7] = recibida ? config().pareja + ' saldó las cuentas compartidas' : 'Saldo de cuentas compartidas: coincide con lo calculado';
       return f[0];
     }
   }
@@ -719,7 +746,7 @@ function gastoPareja(b) {
   if (!desc) return { error: 'falta la descripción' };
   const pct = pctOk(b.pct), cat = CATEGORIAS.indexOf(b.categoria) >= 0 ? b.categoria : 'Alimentacion';
   const f = new Date(), dia = new Date(f.getFullYear(), f.getMonth(), f.getDate());
-  hojaComp(SpreadsheetApp.openById(SPREADSHEET_ID)).appendRow(['c-' + Date.now(), dia, NOMBRE_PAREJA, desc, monto, pct, Math.round(monto * pct / 100), cat, '', 'Pendiente', '']);
+  hojaComp(SpreadsheetApp.openById(SPREADSHEET_ID)).appendRow(['c-' + Date.now(), dia, config().pareja, desc, monto, pct, Math.round(monto * pct / 100), cat, '', 'Pendiente', '']);
   return { ok: true };
 }
 
@@ -749,7 +776,7 @@ function doPost(e) {
 function agregarManual(b) {
   const monto = Math.round(Number(b.monto));
   const desc = String(b.desc || '').replace(/[\r\n\t]/g, ' ').trim().slice(0, 100);
-  const medio = MEDIOS.indexOf(b.medio) >= 0 ? b.medio : 'Efectivo';
+  const medio = config().medios.indexOf(b.medio) >= 0 ? b.medio : 'Efectivo';
   if (!(monto > 0) || monto > 50000000) return { error: 'monto inválido' };
   if (!desc) return { error: 'falta la descripción' };
   const f = new Date();
