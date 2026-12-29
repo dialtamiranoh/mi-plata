@@ -25,11 +25,11 @@ jobs:
   publicar:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
 
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v5
         with:
-          node-version: 20
+          node-version: 22
 
       - name: Instalar clasp
         run: npm install -g @google/clasp@2.4.2
@@ -57,8 +57,14 @@ jobs:
         env:
           DEPLOYMENT_ID: ${{ secrets.DEPLOYMENT_ID }}
         run: |
-          test -n "$DEPLOYMENT_ID" || { echo "Falta el secret DEPLOYMENT_ID"; exit 1; }
-          clasp deploy --deploymentId "$DEPLOYMENT_ID" --description "${GITHUB_SHA::7} $(date -u +%Y-%m-%d)"
+          # Acepta el ID solo o la URL /exec completa; quita espacios y saltos de línea
+          DEP=$(printf '%s' "$DEPLOYMENT_ID" | grep -oE 'AKfyc[A-Za-z0-9_-]+' | head -1)
+          test -n "$DEP" || { echo "DEPLOYMENT_ID debe ser el ID que empieza con AKfyc (o la URL /exec que lo contiene)"; exit 1; }
+          echo "::add-mask::$DEP"
+          # Comprueba que exista en el proyecto sin mostrar ningún ID en el log (el repo es público)
+          N=$(clasp deployments | grep -c -- "$DEP" || true)
+          test "$N" -gt 0 || { echo "Ese ID no es una implementación de este proyecto. Cópialo en Implementar > Gestionar implementaciones (no uses el de @HEAD ni el ID del script)"; exit 1; }
+          clasp deploy --deploymentId "$DEP" --description "${GITHUB_SHA::7} $(date -u +%Y-%m-%d)"
 
       - name: Borrar credenciales
         if: always()
