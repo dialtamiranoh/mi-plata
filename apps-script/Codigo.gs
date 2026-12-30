@@ -1,5 +1,5 @@
 /**
- * Mi plata — carga automática de gastos y API de la app (v2)
+ * Mi plata: carga automática de gastos y API de la app (v2)
  * Lee en Gmail los comprobantes bancarios y los agrega a la hoja "Movimientos".
  * Solo AGREGA filas nuevas (por ID de correo). Nunca modifica ni borra lo existente.
  *
@@ -55,7 +55,7 @@ const Q_RECIBIDAS = '-from:me ' + deLista(REMITENTES_RECIBIDAS) + ' (transferenc
 const MESES = {enero:1, febrero:2, marzo:3, abril:4, mayo:5, junio:6, julio:7, agosto:8,
                septiembre:9, setiembre:9, octubre:10, noviembre:11, diciembre:12};
 
-// [patrón, categoría] — gana la primera que calce (texto sin tildes y en mayúsculas)
+// [patrón, categoría]: gana la primera que calce (texto sin tildes y en mayúsculas)
 // El orden importa: Delivery va antes que Transporte porque "UBER EATS" contiene "UBER".
 // Respaldo: solo se usan si la hoja Config no tiene reglas.
 const REGLAS_GENERALES = [
@@ -290,8 +290,8 @@ function interpretar(m) {
 }
 
 // Compras con CMR que sí llegan por correo:
-//  a) falabella.com — "Recibimos el pago de tu <producto>": "Total$ X Pagaste con tarjeta CMR ****NNNN $Y ..."
-//  b) Mercado Pago — "Pago aprobado en <comercio>": "Pagaste $ X Banco Falabella Crédito **** NNNN 1 cuota de $ X"
+//  a) falabella.com: "Recibimos el pago de tu <producto>": "Total$ X Pagaste con tarjeta CMR ****NNNN $Y ..."
+//  b) Mercado Pago: "Pago aprobado en <comercio>": "Pagaste $ X Banco Falabella Crédito **** NNNN 1 cuota de $ X"
 // Las compras con CMR en tienda física no generan correo.
 function cmrCompra(m, asunto, cuerpo, de) {
   let r;
@@ -755,7 +755,7 @@ function sincronizarPareja(ss) {
     if (ya.has(m.id)) return;
     if (!m.tieneJ && !/^fila-/.test(m.id)) hoja.getRange(m.fila, 10).setValue(m.id);   // deja el ID para no repetir
     ya.add(m.id);
-    nuevos.push(['c-' + Date.now() + '-' + m.fila, m.f, 'Yo', m.desc + (m.nota ? ' · ' + m.nota : ''), m.monto, PCT_PAREJA,
+    nuevos.push(['c-' + Date.now() + '-' + m.fila, m.f, 'Yo', m.desc + (m.nota ? ', ' + m.nota : ''), m.monto, PCT_PAREJA,
       Math.round(m.monto * PCT_PAREJA / 100), 'Pareja', m.id, 'Pendiente', '']);
   });
   if (nuevos.length) { const h = hojaComp(ss); h.getRange(h.getLastRow() + 1, 1, nuevos.length, 11).setValues(nuevos); }
@@ -794,7 +794,7 @@ function compartirMov(b) {
   // base = la parte del gasto que se divide (ej. solo una parte del total); el monto total queda igual para la trazabilidad
   const pct = pctOk(b.pct), total = m.monto, base = baseOk(b.base, total);
   if (base === null) return { error: 'el monto a dividir debe ser entre $1 y el total' };
-  hojaComp(ss).appendRow(['c-' + Date.now(), m.f, 'Yo', m.desc + (m.nota ? ' · ' + m.nota : ''), total, pct, Math.round(base * pct / 100), m.cat, mov, 'Pendiente', '', base]);
+  hojaComp(ss).appendRow(['c-' + Date.now(), m.f, 'Yo', m.desc + (m.nota ? ', ' + m.nota : ''), total, pct, Math.round(base * pct / 100), m.cat, mov, 'Pendiente', '', base]);
   return { ok: true, debe: Math.round(base * pct / 100) };
 }
 

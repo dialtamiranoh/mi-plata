@@ -97,6 +97,13 @@
   .track .fill { position: absolute; left: 0; top: 0; bottom: 0; border-radius: 4px; }
   .track .mark { position: absolute; top: -2px; bottom: -2px; width: 2px; background: var(--ink); opacity: .55; }
   svg text { font: 11px -apple-system, sans-serif; fill: var(--gray); }
+  #chart, #chartGasto { position: relative; touch-action: pan-y; -webkit-user-select: none; user-select: none; cursor: crosshair; }
+  .tip { position: absolute; top: 4px; pointer-events: none; background: var(--card); border: 1px solid var(--line); border-radius: 10px;
+    padding: 8px 10px; font-size: 13px; line-height: 1.5; box-shadow: 0 4px 16px rgba(0,0,0,.14); white-space: nowrap; z-index: 2; width: max-content; }
+  .tip .tt { font-weight: 600; margin-bottom: 2px; }
+  .tip > div:not(.tt) { display: flex; align-items: center; gap: 6px; }
+  .tip i { display: inline-block; width: 10px; height: 3px; border-radius: 2px; }
+  .tip b { margin-left: auto; padding-left: 12px; }
 </style>
 </head>
 <body>
@@ -120,8 +127,8 @@
     <div class="titulo"><h1>Mi plata</h1><a id="abrirPlanilla" class="planilla hidden" target="_blank" rel="noopener" aria-label="Abrir planilla"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3.5" y="3.5" width="17" height="17" rx="3"/><path d="M3.5 9h17M3.5 14.5h17M9.5 9v11.5"/></svg>Planilla</a></div>
     <div class="card">
       <div class="label">Plata propia</div>
-      <div class="hero" id="propia">—</div>
-      <div class="sem" id="sem"><span class="dot"></span><span>—</span></div>
+      <div class="hero" id="propia">-</div>
+      <div class="sem" id="sem"><span class="dot"></span><span>-</span></div>
     </div>
     <div class="card">
       <label for="simIn" style="margin-top:0">¿Puedo comprarlo?</label>
@@ -178,8 +185,8 @@
   <section id="v-pareja" class="view hidden">
     <h1 id="pTitulo">Cuentas compartidas</h1>
     <div class="card">
-      <div class="label" id="pLabel">—</div>
-      <div class="hero" id="pMonto">—</div>
+      <div class="label" id="pLabel">-</div>
+      <div class="hero" id="pMonto">-</div>
       <div class="sub" id="pDetalle"></div>
       <button class="main" id="pSaldar">Ya transferí: saldar cuentas</button>
     </div>
@@ -241,7 +248,7 @@
 
   // Auto-actualización: el ícono de la pantalla de inicio guarda su propia copia de la página.
   // Al abrir, compara esta versión con la publicada en GitHub y, si cambió, recarga sin caché.
-  var VERSION = '2026-12-30.2';
+  var VERSION = '2026-12-30.3';
   function revisarVersion() {
     fetch('index.html?nocache=' + Date.now(), { cache: 'no-store' }).then(function (r) { return r.text(); }).then(function (t) {
       var m = t.match(/var VERSION = '([^']+)'/);
@@ -291,14 +298,14 @@
     var usd = function (v) { return 'US$' + (Number(v) || 0).toLocaleString('es-CL', { minimumFractionDigits: 2, maximumFractionDigits: 2 }); };
     var deudas = [
       ['Visa nacional', money(d.visa_nac_por_pagar), 'Cupo disponible ' + money(d.visa_disponible)],
-      ['Visa internacional', usd(d.visa_int_por_pagar_usd), 'En dólares · se actualiza con el banco'],
+      ['Visa internacional', usd(d.visa_int_por_pagar_usd), 'En dólares, se actualiza con el banco'],
       ['CMR Falabella', money(d.cmr_por_pagar), 'Cupo disponible ' + money(d.cmr_disponible)],
       ['Línea de crédito', money(d.linea_por_pagar), 'Disponible ' + money(d.linea)]
     ];
     $('porPagar').innerHTML = deudas.map(function (f) {
       return '<div class="row"><span>' + f[0] + '<br><span class="sub">' + f[2] + '</span></span><b>' + f[1] + '</b></div>';
-    }).join('') + '<div class="row"><span class="label">Deuda total · libre de deuda en ' + esc(d.libre_de_deuda || '—') + '</span><b>' + money(d.deuda_total) + '</b></div>';
-    $('act').textContent = 'Saldos del banco al ' + (d.saldos_fecha || '—') + ' · actualizado ' + (d.generado || '');
+    }).join('') + '<div class="row"><span class="label">Deuda total, libre de deuda en ' + esc(d.libre_de_deuda || '-') + '</span><b>' + money(d.deuda_total) + '</b></div>';
+    $('act').textContent = 'Saldos del banco al ' + (d.saldos_fecha || '-') + ', actualizado ' + (d.generado || '');
     planVsReal(d);
     pareja(d);
     if (/^https:\/\/docs\.google\.com\/spreadsheets\//.test(d.url_planilla || '')) {
@@ -330,7 +337,7 @@
     $('estimado').innerHTML = est.map(function (f) { return '<div class="row"><span class="label">' + f[0] + '</span><b>' + f[1] + '</b></div>'; }).join('');
     [['bCuenta', money(d.cuenta)], ['bLinea', money(d.linea_por_pagar)], ['bVisa', money(d.visa_nac_por_pagar)], ['bVisaUsd', usd(d.visa_int_por_pagar_usd)], ['bCmr', money(d.cmr_por_pagar)]]
       .forEach(function (x) { $(x[0]).placeholder = x[1]; });
-    $('bFecha').textContent = 'Partiendo de lo que anotaste el ' + (d.saldos_fecha || '—') + ', menos los movimientos que llegaron por correo.';
+    $('bFecha').textContent = 'Partiendo de lo que anotaste el ' + (d.saldos_fecha || '-') + ', menos los movimientos que llegaron por correo.';
   }
 
   var resol = 'mes';
@@ -340,12 +347,12 @@
     var m = d.meta || {};
     var atraso = m.atraso_meses, ok = atraso != null && atraso <= 0;
     var txtAtraso = atraso == null ? 'a este ritmo la deuda no baja' : atraso > 0 ? atraso + (atraso === 1 ? ' mes de atraso' : ' meses de atraso') : atraso < 0 ? (-atraso) + (atraso === -1 ? ' mes antes' : ' meses antes') : 'a tiempo';
-    $('meta').innerHTML = '<div class="label">Meta: libre de deudas en ' + esc(m.fin_plan || '—') + '</div>' +
-      '<div class="meta-fecha ' + (ok ? 'verde' : 'rojo') + '">Si sigues así: ' + esc(m.fin_proy || '—') + '</div>' +
+    $('meta').innerHTML = '<div class="label">Meta: libre de deudas en ' + esc(m.fin_plan || '-') + '</div>' +
+      '<div class="meta-fecha ' + (ok ? 'verde' : 'rojo') + '">Si sigues así: ' + esc(m.fin_proy || '-') + '</div>' +
       '<div class="sem ' + (ok ? 'verde' : 'rojo') + '"><span class="dot" style="background:currentColor"></span><span>' + esc(txtAtraso) + '</span></div>' +
       '<div class="row" style="margin-top:8px"><span class="label">Gasto de vida este mes (proyectado)</span><b>' + money(m.vida_real) + '</b></div>' +
       '<div class="row"><span class="label">Gasto de vida que permite el plan</span><b>' + money(m.vida_plan) + '</b></div>' +
-      '<div class="row"><span class="label">Deuda hoy · según el plan</span><b>' + money(m.deuda_hoy) + ' · ' + money(m.deuda_plan_hoy) + '</b></div>';
+      '<div class="row"><span class="label">Deuda hoy / según el plan</span><b>' + money(m.deuda_hoy) + ' / ' + money(m.deuda_plan_hoy) + '</b></div>';
     dibujar((d.curvas || {})[resol]);
     gastoVsPlan(d.curva_gasto, d.ciclo_nombre);
     var cats = (d.plan_categorias || []).slice().sort(function (a, b) { return (b.gastado - b.plan) - (a.gastado - a.plan); });
@@ -353,7 +360,7 @@
     $('cats').innerHTML = '<div class="label" style="margin-bottom:8px">Gastado contra plan del mes (la raya es el plan)</div>' + cats.map(function (c) {
       var over = c.gastado > c.plan, base = Math.max(c.plan, c.gastado, 1), w = Math.min(100, c.gastado / base * 100), mk = c.plan / base * 100;
       var col = !c.plan ? 'var(--orange)' : over ? 'var(--red)' : 'var(--green)';
-      var txt = money(c.gastado) + (c.plan ? ' de ' + money(c.plan) : ' · sin plan');
+      var txt = money(c.gastado) + (c.plan ? ' de ' + money(c.plan) : ', sin plan');
       return '<div class="cat"><div class="top"><span>' + esc(c.cat) + (over && c.plan ? ' <span class="rojo">+' + money(c.gastado - c.plan) + '</span>' : '') + '</span><b>' + txt + '</b></div>' +
         '<div class="track"><div class="fill" style="width:' + w.toFixed(1) + '%;background:' + col + '"></div>' + (c.plan ? '<div class="mark" style="left:calc(' + mk.toFixed(1) + '% - 1px)"></div>' : '') + '</div></div>';
     }).join('');
@@ -376,6 +383,7 @@
       '<div class="row" style="margin-top:8px"><span class="label">Si sigues así cierras el mes en</span><b class="' + (okFin ? 'verde' : 'rojo') + '">' + money(g.proy_fin) + '</b></div>' +
       '<div class="row"><span class="label">Presupuesto del mes</span><b>' + money(g.plan_total) + '</b></div>';
     $('chartGasto').innerHTML = svgLineas(g, false);
+    interactivo($('chartGasto'), g, { plan: 'Presupuesto', real: 'Gastado', proy: 'Si sigues así' }, function (l) { return 'Día ' + l; });
     $('gastoNota').textContent = 'Gasto de vida acumulado en el ciclo (sin cuotas ni pagos a deudas). Los gastos fijos suben el presupuesto el día en que tocan; lo variable, parejo.';
   }
   function gastoMeses(g) {
@@ -389,6 +397,7 @@
       '<div class="row" style="margin-top:8px"><span class="label">Si sigues así, a ' + esc(g.hasta) + '</span><b class="' + (okFin ? 'verde' : 'rojo') + '">' + money(g.proy_fin) + '</b></div>' +
       '<div class="row"><span class="label">Presupuesto a ' + esc(g.hasta) + '</span><b>' + money(g.plan_fin) + '</b></div>';
     $('chartGasto').innerHTML = svgLineas(g, g.labels.length <= 14);
+    interactivo($('chartGasto'), g, { plan: 'Presupuesto', real: 'Gastado', proy: 'Si sigues así' }, function (l) { return l === 'inicio' ? 'Inicio' : l; });
     $('gastoNota').textContent = 'Cada punto es el total acumulado al cierre de ese mes; el mes actual va con lo gastado hasta hoy. Llega hasta el fin del plan de deudas (' + g.hasta + ').';
   }
   $('segGasto').addEventListener('click', function (e) {
@@ -398,12 +407,19 @@
   });
 
   // Gráfico de líneas: plan (punteado), real (sólido con cuadrados), proyección (punteado naranja)
-  function svgLineas(c, conPuntos) {
+  // Geometría común del gráfico (escala y posiciones), la usan el dibujo y el detalle al tocar
+  function geo(c) {
     var L = c.labels || [], n = L.length, W = 340, H = 220, ml = 46, mr = 8, mt = 10, mb = 26;
     var all = [].concat(c.plan || [], c.real || [], c.proy || []).filter(function (v) { return v != null; });
     var maxV = Math.max.apply(null, all.concat([1])), paso = Math.pow(10, Math.floor(Math.log10(maxV))), top = Math.ceil(maxV / paso) * paso;
     if (top / paso <= 3) { paso = paso / 2; top = Math.ceil(maxV / paso) * paso; }
-    var x = function (i) { return ml + (n <= 1 ? 0 : (W - ml - mr) * i / (n - 1)); }, y = function (v) { return mt + (H - mt - mb) * (1 - v / top); };
+    return { L: L, n: n, W: W, H: H, ml: ml, mr: mr, mt: mt, mb: mb, paso: paso, top: top,
+      x: function (i) { return ml + (n <= 1 ? 0 : (W - ml - mr) * i / (n - 1)); },
+      y: function (v) { return mt + (H - mt - mb) * (1 - v / top); } };
+  }
+
+  function svgLineas(c, conPuntos) {
+    var G = geo(c), L = G.L, n = G.n, W = G.W, H = G.H, ml = G.ml, mr = G.mr, mt = G.mt, paso = G.paso, top = G.top, x = G.x, y = G.y;
     var g = '';
     for (var v = 0; v <= top + 1; v += paso) g += '<line x1="' + ml + '" x2="' + (W - mr) + '" y1="' + y(v) + '" y2="' + y(v) + '" stroke="var(--line)"/><text x="' + (ml - 6) + '" y="' + (y(v) + 4) + '" text-anchor="end">' + corto(v) + '</text>';
     var cada = Math.max(1, Math.ceil(n / 6));
@@ -427,13 +443,52 @@
     return '<svg viewBox="0 0 ' + W + ' ' + H + '" width="100%" role="img" aria-label="' + esc(c.titulo) + '">' + g +
       linea(c.plan, 'var(--gray)', '6 5', 2.5) + puntos(c.plan, 'var(--gray)') +
       linea(c.proy, 'var(--orange)', '2 5', 3) +
-      linea(c.real, 'var(--blue)', '', 3) + puntos(c.real, 'var(--blue)', true) + '</svg>';
+      linea(c.real, 'var(--blue)', '', 3) + puntos(c.real, 'var(--blue)', true) +
+      '<g class="hov" style="display:none"><line y1="' + mt + '" y2="' + (H - G.mb) + '" stroke="var(--gray)" stroke-width="1"/>' +
+      '<circle data-s="plan" r="5" fill="var(--gray)" stroke="var(--card)" stroke-width="2"/><circle data-s="proy" r="5" fill="var(--orange)" stroke="var(--card)" stroke-width="2"/>' +
+      '<circle data-s="real" r="5" fill="var(--blue)" stroke="var(--card)" stroke-width="2"/></g></svg>';
+  }
+
+  // Detalle al pasar el mouse o arrastrar el dedo: línea vertical, puntos y montos del día o mes
+  // nombres: {plan, real, proy}; etiqueta(label) arma el título del recuadro
+  function interactivo(el, c, nombres, etiqueta) {
+    el._c = c; el._n = nombres; el._e = etiqueta;
+    if (!el.querySelector('.tip')) { var t = document.createElement('div'); t.className = 'tip hidden'; el.appendChild(t); }
+    if (el._hov) return; el._hov = true;
+    function mostrar(e) {
+      var c = el._c, svg = el.querySelector('svg'); if (!c || !svg) return;
+      var G = geo(c), r = svg.getBoundingClientRect(), vx = (e.clientX - r.left) * G.W / r.width;
+      var i = Math.round((vx - G.ml) / (G.W - G.ml - G.mr) * (G.n - 1)); i = Math.max(0, Math.min(G.n - 1, i));
+      var hov = svg.querySelector('.hov'), X = G.x(i), filas = '', hay = false;
+      hov.style.display = ''; hov.querySelector('line').setAttribute('x1', X); hov.querySelector('line').setAttribute('x2', X);
+      ['plan', 'real', 'proy'].forEach(function (k) {
+        var v = (c[k] || [])[i], dot = hov.querySelector('[data-s="' + k + '"]');
+        var dup = k === 'proy' && v != null && (c.real || [])[i] === v;   // donde la proyección parte desde lo real
+        if (v == null || dup) { dot.style.display = 'none'; return; }
+        hay = true; dot.style.display = ''; dot.setAttribute('cx', X); dot.setAttribute('cy', G.y(v));
+        var col = k === 'plan' ? 'var(--gray)' : k === 'real' ? 'var(--blue)' : 'var(--orange)';
+        filas += '<div><i style="background:' + col + '"></i>' + esc(el._n[k]) + '<b>' + money(v) + '</b></div>';
+      });
+      var tip = el.querySelector('.tip');
+      if (!hay) { tip.classList.add('hidden'); return; }
+      var izq = X > G.W / 2;
+      tip.innerHTML = '<div class="tt">' + esc(el._e(G.L[i], i)) + '</div>' + filas;
+      tip.style.left = (X / G.W * 100) + '%';
+      tip.style.transform = izq ? 'translateX(calc(-100% - 10px))' : 'translateX(10px)';
+      tip.classList.remove('hidden');
+    }
+    function ocultar() { var h = el.querySelector('.hov'); if (h) h.style.display = 'none'; el.querySelector('.tip').classList.add('hidden'); }
+    el.addEventListener('pointermove', mostrar);
+    el.addEventListener('pointerdown', mostrar);
+    el.addEventListener('pointerleave', function (e) { if (e.pointerType === 'mouse') ocultar(); });
+    document.addEventListener('pointerdown', function (e) { if (!el.contains(e.target)) ocultar(); });
   }
 
   function dibujar(c) {
     if (!c) { $('chart').innerHTML = ''; return; }
     var realPts = (c.real || []).filter(function (v) { return v != null; }).length;
     $('chart').innerHTML = svgLineas(c, true);
+    interactivo($('chart'), c, { plan: 'Plan', real: 'Real', proy: 'Si sigues así' }, function (l) { return resol === 'dia' ? 'Día ' + l : l; });
     $('chartNota').textContent = resol === 'dia' ? 'La línea real se arma con una foto diaria de tu deuda; se va llenando día a día.'
       : realPts <= 1 ? 'La línea real parte hoy: cada fin de mes se agrega un punto con tu deuda real.' : '';
   }
@@ -450,12 +505,12 @@
     $('nPareja').textContent = nom; $('pTitulo').textContent = 'Cuentas con ' + nom; $('pElla').textContent = 'Pagó ' + nom;
     $('pLabel').textContent = t > 0 ? 'Le transfieres a ' + nom : t < 0 ? nom + ' te debe' : 'Cuentas al día';
     $('pMonto').textContent = money(Math.abs(t)); $('pMonto').className = 'hero ' + (t > 0 ? 'rojo' : t < 0 ? 'verde' : '');
-    $('pDetalle').textContent = 'Tus gastos compartidos ' + money(d.comp_total_yo) + ' · los de ' + nom + ' ' + money(d.comp_total_ella) +
+    $('pDetalle').textContent = 'Tus gastos compartidos ' + money(d.comp_total_yo) + ', los de ' + nom + ' ' + money(d.comp_total_ella) +
       '. Cuando llegue una transferencia por este monto, queda como "Ajuste familiar" y las cuentas se saldan solas.';
     $('pSaldar').disabled = !(d.comp_yo || []).length && !(d.comp_ella || []).length;
     var item = function (c, quien) {
-      var parte = c.base && c.base < c.total ? ' · se divide ' + money(c.base) : '';
-      return '<div class="row"><span>' + esc(c.desc) + '<br><span class="sub">' + esc(c.fecha) + parte + ' · le corresponde ' + c.pct + '% = ' + money(c.debe) + '</span></span>' +
+      var parte = c.base && c.base < c.total ? ', se divide ' + money(c.base) : '';
+      return '<div class="row"><span>' + esc(c.desc) + '<br><span class="sub">' + esc(c.fecha) + parte + ', le corresponde ' + c.pct + '% = ' + money(c.debe) + '</span></span>' +
         '<span style="display:flex;align-items:center;gap:10px"><b>' + money(c.total) + '</b><button class="chip" data-quitar="' + esc(c.id) + '" aria-label="Quitar">✕</button></span></div>';
     };
     var tot = function (t) { return '<div class="row"><span class="label">Total de la bolsa</span><b>' + money(t) + '</b></div>'; };
@@ -464,7 +519,7 @@
     $('rLista').innerHTML = (d.comp_recientes || []).map(function (r) {
       var btn = r.estado === 'Pendiente' ? '<button class="chip on" data-desc-mov="' + esc(r.mov) + '">Compartido ✓</button>'
         : r.estado === 'Saldado' ? '<span class="sub">Saldado</span>' : '<button class="chip" data-abrir="' + esc(r.mov) + '" data-total="' + r.monto + '">Compartir</button>';
-      return '<div class="row"><span>' + esc(r.desc) + '<br><span class="sub">' + esc(r.fecha) + ' · ' + esc(r.medio) + ' · ' + esc(r.cat) + '</span></span>' +
+      return '<div class="row"><span>' + esc(r.desc) + '<br><span class="sub">' + esc(r.fecha) + ', ' + esc(r.medio) + ', ' + esc(r.cat) + '</span></span>' +
         '<span style="display:flex;align-items:center;gap:10px"><b>' + money(r.monto) + '</b>' + btn + '</span></div>' +
         '<div class="hidden" data-panel="' + esc(r.mov) + '" style="padding:0 0 12px">' +
         '<label style="margin-top:0">Monto a dividir (resta lo que no le corresponde)</label>' +
@@ -483,7 +538,7 @@
     var inp = q('data-base', mov), out = q('data-calc', mov); if (!inp || !out) return;
     var base = num(inp.value), total = Number(q('data-abrir', mov).dataset.total), nom = (data && data.pareja) || 'la otra persona';
     out.textContent = !base ? '' : base > total ? 'No puede ser más que el gasto (' + money(total) + ').' :
-      'Se divide ' + money(base) + (base < total ? ' (quedan ' + money(total - base) + ' solo tuyos)' : '') + ' · ' + nom + ' te debe ' + pct + '% = ' + money(Math.round(base * pct / 100));
+      'Se divide ' + money(base) + (base < total ? ' (quedan ' + money(total - base) + ' solo tuyos)' : '') + ', ' + nom + ' te debe ' + pct + '% = ' + money(Math.round(base * pct / 100));
   }
   $('rLista').addEventListener('input', function (e) {
     var m = e.target.dataset.base; if (!m) return;
@@ -563,7 +618,7 @@
     $('rGo').disabled = true;
     api(body).then(function (r) {
       if (r.error) throw new Error(r.error);
-      toast(r.bolsa ? 'Guardado · a tu bolsa: te deben ' + money(r.bolsa) : 'Guardado · ' + r.categoria); $('rMonto').value = ''; $('rDesc').value = ''; $('rCat').value = ''; rPareja();
+      toast(r.bolsa ? 'Guardado: a tu bolsa, te deben ' + money(r.bolsa) : 'Guardado en ' + r.categoria); $('rMonto').value = ''; $('rDesc').value = ''; $('rCat').value = ''; rPareja();
       return cargar(true);
     }).catch(function (e) { toast(e.message); }).then(function () { $('rGo').disabled = false; });
   };
