@@ -83,11 +83,14 @@ Vivienda, Bodega, Alimentacion, Delivery, Transporte, Farmacia, Salud, Educacion
 
 ## App (`index.html`)
 
-1. **Inicio**: hoy puedes gastar (o cuánto compensar), botón a la planilla, plata propia + semáforo, "¿Puedo comprarlo?", por pagar por producto, pagos del plan del mes, plan para salir de deudas (gráfico Día / Mes / Año con Plan, Real y Si sigues así), gasto vs presupuesto (este mes día a día, o acumulado de meses hasta el fin del plan, con proyección). Los gráficos muestran los montos al pasar el mouse o tocar, dónde te desvías.
-2. **Registrar**: monto, descripción, medio, categoría; con Pareja, el % de la bolsa.
-3. **Movimientos**: filtro Hoy, Semana, Mes o Todo; los dudosos arriba; categoría editable en cada movimiento.
-4. **Pareja**: monto a transferir, bolsas, gastos de ella, marcar movimientos como compartidos, saldar.
-5. **Saldos**: estimado según los correos + formulario para corregir con el banco.
+Diseño según las Human Interface Guidelines de Apple: títulos grandes que se reducen al hacer scroll, listas agrupadas, controles segmentados, hojas modales y alertas del sistema.
+
+1. **Inicio**: hoy puedes gastar (o cuánto compensar, con una hoja para registrar el ingreso), plata propia, ¿puedo comprarlo?, pagos del plan, por pagar, plan para salir de deudas, gasto vs presupuesto y dónde te desvías.
+2. **Registrar**: monto, descripción, categoría, medio; con Pareja, el %.
+3. **Movimientos**: buscador, filtro Hoy, Semana, Mes o Todo, dudosos arriba; deslizar una fila para compartir o cambiar la categoría; tocarla abre el detalle.
+4. **Detalle**: categoría editable, compartir con la pareja (monto a dividir y %), link al correo.
+5. **Pareja**: quién debe a quién, las dos bolsas, agregar un gasto de ella y saldar con confirmación.
+6. **Saldos**: estimado según los correos y corrección con el banco.
 
 Reglas técnicas: un solo archivo, sin dependencias externas; estilo iOS (claro y oscuro) con tokens semánticos (surface, ink, accent, ok, warn, bad, escala de espacio de 4 px y radios) definidos en un sistema de diseño propio; verde, ámbar y rojo solo hablan del estado de la plata; al cambiar la app se sube `VERSION` y el ícono se actualiza solo; la conexión (URL + clave) se guarda solo en el teléfono.
 

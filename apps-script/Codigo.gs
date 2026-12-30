@@ -946,16 +946,17 @@ function listaMovimientos(ss) {
   const out = { movimientos: [], ciclo_actual: Utilities.formatDate(ciclo, TZ, 'yyyy-MM'), hoy: Utilities.formatDate(new Date(), TZ, 'yyyy-MM-dd') };
   if (n < 1) return out;
   const desde = Math.max(0, n - 500), vs = hoja.getRange(2 + desde, 1, n - desde, 10).getValues(), fs = hoja.getRange(2 + desde, 9, n - desde, 1).getFormulas();
+  const comp = {}; leerComp(ss).forEach(c => { if (c.mov && c.estado !== 'Excluido') comp[c.mov] = { id: c.id, estado: c.estado, pct: c.pct, base: Math.round(c.base), debe: Math.round(c.debe) }; });
   const hora = v => v instanceof Date ? Utilities.formatDate(v, TZ, 'HH:mm') : typeof v === 'number' ? Utilities.formatDate(new Date(Math.round(v * 1440) * 60000 + Date.UTC(1970, 0, 1)), 'UTC', 'HH:mm') : String(v || '');
   vs.forEach((r, i) => {
     if (!r[0]) return;
     const f = new Date(r[0]), nota = String(r[7] || ''), monto = r[4] === '' ? null : Number(r[4]) || 0;
-    const fx = String(fs[i][0] || ''), q = fx.match(/"(\?m=[^"]+)"/), g = fx.match(/HYPERLINK\("(https:\/\/mail\.google\.com[^"]+)"/);
+    const fx = String(fs[i][0] || ''), idg = String(r[9] || '') || (/^[0-9a-f]{12,}$/.test(idDeCelda(fx, '')) ? idDeCelda(fx, '') : ''), q = fx.match(/"(\?m=[^"]+)"/), g = fx.match(/HYPERLINK\("(https:\/\/mail\.google\.com[^"]+)"/);
     out.movimientos.push({ fila: desde + i + 2, f: Utilities.formatDate(f, TZ, 'yyyy-MM-dd'), hora: hora(r[1]),
       ciclo: r[2] instanceof Date ? Utilities.formatDate(r[2], TZ, 'yyyy-MM') : String(r[2]).slice(0, 7),
       desc: String(r[3]), monto, medio: String(r[5]), cat: String(r[6]), nota,
       dudoso: r[6] === SIN_CATEGORIA || /revisar/i.test(nota) || monto === null,
-      link: q ? q[1] : g ? g[1] : '' });
+      link: q ? q[1] : g ? g[1] : '', id: idg, comp: idg && comp[idg] ? comp[idg] : null });
   });
   out.movimientos.sort((a, b) => (b.f + b.hora).localeCompare(a.f + a.hora) || b.fila - a.fila);
   return out;
