@@ -190,20 +190,21 @@
       <div class="sub" id="pDetalle"></div>
       <button class="main" id="pSaldar">Ya transferí: saldar cuentas</button>
     </div>
-    <label for="pPct">Parte que le corresponde a la otra persona</label>
-    <div class="chips" id="pPct"><button type="button" class="chip on" data-p="50">50%</button><button type="button" class="chip" data-p="100">100%</button><button type="button" class="chip" data-p="30">30%</button><button type="button" class="chip" data-p="70">70%</button></div>
     <h2 id="pElla">Pagó ella</h2>
     <div class="card">
       <label for="eMonto" style="margin-top:0">Monto total</label><input id="eMonto" class="money" inputmode="numeric" placeholder="$0" style="background:var(--fill)">
       <label for="eDesc">Descripción</label><input id="eDesc" maxlength="100" placeholder="Ej: Lider, cena, farmacia" style="background:var(--fill)">
       <label for="eCat">Categoría</label><select id="eCat" style="background:var(--fill)"></select>
+      <label for="pPct">Parte que te corresponde a ti</label>
+      <div class="chips" id="pPct"><button type="button" class="chip on" data-p="50">50%</button><button type="button" class="chip" data-p="100">100%</button><button type="button" class="chip" data-p="30">30%</button><button type="button" class="chip" data-p="70">70%</button></div>
+      <p class="sub" id="eCalc"></p>
       <button class="main" id="eGo">Agregar gasto</button>
       <div id="eLista" style="margin-top:12px"></div>
     </div>
     <h2>Pagué yo (compartido)</h2>
     <div class="card" id="yLista"></div>
     <h2>Marcar mis gastos como compartidos</h2>
-    <p class="muted">Tus movimientos de los últimos 45 días. Toca "Compartir" para sumarlo a tu bolsa con la parte elegida arriba.</p>
+    <p class="muted">Tus movimientos de los últimos 45 días. Toca "Compartir" para elegir el monto a dividir y la parte que le toca.</p>
     <div class="card" id="rLista"></div>
   </section>
 
@@ -248,7 +249,7 @@
 
   // Auto-actualización: el ícono de la pantalla de inicio guarda su propia copia de la página.
   // Al abrir, compara esta versión con la publicada en GitHub y, si cambió, recarga sin caché.
-  var VERSION = '2026-12-30.3';
+  var VERSION = '2026-12-30.4';
   function revisarVersion() {
     fetch('index.html?nocache=' + Date.now(), { cache: 'no-store' }).then(function (r) { return r.text(); }).then(function (t) {
       var m = t.match(/var VERSION = '([^']+)'/);
@@ -524,6 +525,8 @@
         '<div class="hidden" data-panel="' + esc(r.mov) + '" style="padding:0 0 12px">' +
         '<label style="margin-top:0">Monto a dividir (resta lo que no le corresponde)</label>' +
         '<input class="money" inputmode="numeric" data-base="' + esc(r.mov) + '" value="' + money(r.monto) + '" style="background:var(--fill)">' +
+        '<label>Parte que le corresponde a ' + esc(nom) + '</label>' +
+        '<div class="chips" data-ppct="' + esc(r.mov) + '">' + [50, 100, 30, 70].map(function (p) { return '<button type="button" class="chip' + (p === 50 ? ' on' : '') + '" data-pp="' + p + '">' + p + '%</button>'; }).join('') + '</div>' +
         '<p class="sub" data-calc="' + esc(r.mov) + '"></p>' +
         '<div style="display:flex;gap:8px"><button class="chip on" data-mov="' + esc(r.mov) + '" style="flex:1">Agregar a mi bolsa</button><button class="chip" data-cerrar="' + esc(r.mov) + '">Cancelar</button></div></div>';
     }).join('') || '<p class="sub">No hay movimientos recientes.</p>';
@@ -534,8 +537,9 @@
   }
   function q(attr, mov) { return $('rLista').querySelector('[' + attr + '="' + (window.CSS && CSS.escape ? CSS.escape(mov) : mov) + '"]'); }
   function panel(mov) { return q('data-panel', mov); }
+  function pctPanel(mov) { var on = q('data-ppct', mov).querySelector('.on'); return on ? Number(on.dataset.pp) : 50; }
   function calcParte(mov) {
-    var inp = q('data-base', mov), out = q('data-calc', mov); if (!inp || !out) return;
+    var inp = q('data-base', mov), out = q('data-calc', mov), pct = pctPanel(mov); if (!inp || !out) return;
     var base = num(inp.value), total = Number(q('data-abrir', mov).dataset.total), nom = (data && data.pareja) || 'la otra persona';
     out.textContent = !base ? '' : base > total ? 'No puede ser más que el gasto (' + money(total) + ').' :
       'Se divide ' + money(base) + (base < total ? ' (quedan ' + money(total - base) + ' solo tuyos)' : '') + ', ' + nom + ' te debe ' + pct + '% = ' + money(Math.round(base * pct / 100));
@@ -547,16 +551,27 @@
   $('pPct').addEventListener('click', function (e) {
     var b = e.target.closest('button'); if (!b) return; pct = Number(b.dataset.p);
     [].forEach.call($('pPct').children, function (c) { c.classList.toggle('on', c === b); });
-    [].forEach.call($('rLista').querySelectorAll('[data-panel]'), function (pn) { if (!pn.classList.contains('hidden')) calcParte(pn.dataset.panel); });
+    calcElla();
   });
+  // Gasto de ella: cuánto te toca pagar a ti con el % elegido
+  function calcElla() {
+    var m = num($('eMonto').value), nom = (data && data.pareja) || 'la otra persona';
+    $('eCalc').textContent = m ? 'Le debes a ' + nom + ' ' + pct + '% = ' + money(Math.round(m * pct / 100)) + ' de ' + money(m) + '.' : '';
+  }
+  $('eMonto').addEventListener('input', calcElla);
   $('v-pareja').addEventListener('click', function (e) {
     var b = e.target.closest('button'); if (!b) return;
+    if (b.dataset.pp) {
+      [].forEach.call(b.parentNode.children, function (c) { c.classList.toggle('on', c === b); });
+      calcParte(b.parentNode.dataset.ppct); return;
+    }
     if (b.dataset.abrir) { var pn = panel(b.dataset.abrir); pn.classList.remove('hidden'); calcParte(b.dataset.abrir); }
     else if (b.dataset.cerrar) { panel(b.dataset.cerrar).classList.add('hidden'); }
     else if (b.dataset.mov) {
       var base = num(q('data-base', b.dataset.mov).value), total = Number(q('data-abrir', b.dataset.mov).dataset.total);
       if (!base || base > total) return toast('El monto a dividir debe ser entre $1 y ' + money(total));
-      b.disabled = true; accion({ accion: 'compartir', mov: b.dataset.mov, pct: pct, base: base }, 'Agregado: te deben ' + money(Math.round(base * pct / 100)));
+      var pp = pctPanel(b.dataset.mov);
+      b.disabled = true; accion({ accion: 'compartir', mov: b.dataset.mov, pct: pp, base: base }, 'Agregado: te deben ' + money(Math.round(base * pp / 100)));
     }
     else if (b.dataset.descMov) { b.disabled = true; accion({ accion: 'descompartir', mov: b.dataset.descMov }, 'Quitado de tu bolsa'); }
     else if (b.dataset.quitar) { b.disabled = true; accion({ accion: 'descompartir', id: b.dataset.quitar }, 'Quitado'); }
@@ -565,7 +580,7 @@
     var body = { accion: 'gastoPareja', monto: num($('eMonto').value), desc: $('eDesc').value.trim(), categoria: $('eCat').value, pct: pct };
     if (!body.monto) return toast('Falta el monto'); if (!body.desc) return toast('Falta la descripción');
     $('eGo').disabled = true;
-    accion(body, 'Gasto agregado').then(function () { $('eMonto').value = ''; $('eDesc').value = ''; $('eGo').disabled = false; });
+    accion(body, 'Gasto agregado').then(function () { $('eMonto').value = ''; $('eDesc').value = ''; $('eCalc').textContent = ''; $('eGo').disabled = false; });
   };
   $('pSaldar').onclick = function () {
     if (!saldarArmado) { saldarArmado = true; $('pSaldar').textContent = 'Toca de nuevo para confirmar'; setTimeout(function () { saldarArmado = false; $('pSaldar').textContent = 'Ya transferí: saldar cuentas'; }, 4000); return; }
