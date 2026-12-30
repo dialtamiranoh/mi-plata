@@ -481,6 +481,7 @@ function resumen() {
     if (r[6] === SIN_CATEGORIA) pend.push({ fila: i + 2, fecha: Utilities.formatDate(new Date(r[0]), TZ, 'dd/MM'), desc: String(r[3]), monto: Number(r[4]) || 0 });
   });
   d.sin_categoria_lista = pend.slice(-30).reverse();
+  Object.assign(d, listaMovimientos(ss));
   Object.assign(d, planVsReal(ss));
   const lk = LockService.getScriptLock();
   if (lk.tryLock(5000)) { try { sincronizarPareja(ss); } catch (e) { Logger.log('Pareja: ' + e); } finally { lk.releaseLock(); } }
@@ -864,15 +865,46 @@ function agregarManual(b) {
   return { ok: true, categoria: cat };
 }
 
+// Cambia la categoría de cualquier movimiento (pestaña Movimientos de la app).
+// Al revisarlo se limpia la nota de "revisar". Si deja de ser Pareja, sale de la bolsa compartida.
 function categorizarFila(b) {
   const fila = Number(b.fila), cat = String(b.categoria || '');
   if (CATEGORIAS.indexOf(cat) < 0) return { error: 'categoría inválida' };
-  const hoja = SpreadsheetApp.openById(SPREADSHEET_ID).getSheetByName(HOJA);
+  const ss = SpreadsheetApp.openById(SPREADSHEET_ID), hoja = ss.getSheetByName(HOJA);
   if (!(fila >= 2 && fila <= hoja.getLastRow())) return { error: 'fila inválida' };
-  const r = hoja.getRange(fila, 1, 1, 8).getValues()[0];
-  if (r[6] !== SIN_CATEGORIA || String(r[3]) !== String(b.desc)) return { error: 'esa fila cambió, actualiza la lista' };
-  hoja.getRange(fila, 7, 1, 2).setValues([[cat, r[7] === 'Asignar categoría a mano' ? '' : r[7]]]);
+  const r = hoja.getRange(fila, 1, 1, 10).getValues()[0];
+  if (String(r[3]) !== String(b.desc)) return { error: 'esa fila cambió, actualiza la lista' };
+  const nota = String(r[7] || ''), limpia = nota === 'Asignar categoría a mano' || /revisar/i.test(nota) ? '' : nota;
+  hoja.getRange(fila, 7, 1, 2).setValues([[cat, limpia]]);
+  if (r[6] === 'Pareja' && cat !== 'Pareja') {
+    const id = String(r[9] || '') || idDeCelda(hoja.getRange(fila, 9).getFormula(), '');
+    const c = leerComp(ss).find(x => x.mov && x.mov === id && x.estado === 'Pendiente');
+    if (c) hojaComp(ss).getRange(c.fila, 10).setValue('Excluido');
+  }
   return { ok: true };
+}
+
+// Movimientos para la pestaña de la app: los últimos 500, más nuevos primero.
+// dudoso = sin categoría, con nota de revisar o sin monto. link = puente para abrir el correo.
+function listaMovimientos(ss) {
+  const hoja = ss.getSheetByName(HOJA), n = hoja.getLastRow() - 1;
+  const ciclo = new Date(ss.getSheetByName('Resumen Mes').getRange('B2').getValue());
+  const out = { movimientos: [], ciclo_actual: Utilities.formatDate(ciclo, TZ, 'yyyy-MM'), hoy: Utilities.formatDate(new Date(), TZ, 'yyyy-MM-dd') };
+  if (n < 1) return out;
+  const desde = Math.max(0, n - 500), vs = hoja.getRange(2 + desde, 1, n - desde, 10).getValues(), fs = hoja.getRange(2 + desde, 9, n - desde, 1).getFormulas();
+  const hora = v => v instanceof Date ? Utilities.formatDate(v, TZ, 'HH:mm') : typeof v === 'number' ? Utilities.formatDate(new Date(Math.round(v * 1440) * 60000 + Date.UTC(1970, 0, 1)), 'UTC', 'HH:mm') : String(v || '');
+  vs.forEach((r, i) => {
+    if (!r[0]) return;
+    const f = new Date(r[0]), nota = String(r[7] || ''), monto = r[4] === '' ? null : Number(r[4]) || 0;
+    const fx = String(fs[i][0] || ''), q = fx.match(/"(\?m=[^"]+)"/), g = fx.match(/HYPERLINK\("(https:\/\/mail\.google\.com[^"]+)"/);
+    out.movimientos.push({ fila: desde + i + 2, f: Utilities.formatDate(f, TZ, 'yyyy-MM-dd'), hora: hora(r[1]),
+      ciclo: r[2] instanceof Date ? Utilities.formatDate(r[2], TZ, 'yyyy-MM') : String(r[2]).slice(0, 7),
+      desc: String(r[3]), monto, medio: String(r[5]), cat: String(r[6]), nota,
+      dudoso: r[6] === SIN_CATEGORIA || /revisar/i.test(nota) || monto === null,
+      link: q ? q[1] : g ? g[1] : '' });
+  });
+  out.movimientos.sort((a, b) => (b.f + b.hora).localeCompare(a.f + a.hora) || b.fila - a.fila);
+  return out;
 }
 
 function guardarSaldos(b) {

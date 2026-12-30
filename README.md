@@ -51,7 +51,7 @@ App web personal para salir de deudas sin generar deuda nueva, sabiendo en todo 
 
 Vivienda, Bodega, Alimentacion, Delivery, Transporte, Farmacia, Salud, Educacion, Deuda, Teléfono, Suscripcion, Pareja, Ajuste familiar, Peluquería, Discrecional, Efectivo, Otro, Ingreso, Ahorro, **Sin categoría**.
 
-- Lo que ninguna regla reconoce queda "Sin categoría", llega un correo de aviso y aparece en la pestaña Revisar.
+- Lo que ninguna regla reconoce queda "Sin categoría", llega un correo de aviso y aparece arriba en la pestaña Movimientos.
 - Las transferencias a la pareja por el monto del arriendo o del internet se clasifican como Vivienda; el resto, Pareja.
 - Una corrección manual de categoría nunca se sobrescribe.
 
@@ -68,7 +68,7 @@ Vivienda, Bodega, Alimentacion, Delivery, Transporte, Farmacia, Salud, Educacion
 - `GET ?k=CLAVE` → resumen: valores del widget, gastos sin categoría, plan vs real, curvas de deuda, cuentas compartidas.
 - `POST {k, accion, ...}` con `Content-Type: text/plain`:
   - `agregar`: monto, desc, medio, categoria (opcional), pct (con categoría Pareja).
-  - `categorizar`: fila, desc, categoria.
+  - `categorizar`: fila, desc, categoria (cualquier movimiento).
   - `saldos`: cuenta, linea, visa, visaUsd, cmr.
   - `compartir`: mov, pct, base (opcional). `descompartir`: id o mov. `gastoPareja`: monto, desc, categoria, pct. `saldar`.
 - Sin la clave correcta no lee ni escribe nada. La clave vive en las propiedades del script y en el teléfono, nunca en el repo.
@@ -77,7 +77,7 @@ Vivienda, Bodega, Alimentacion, Delivery, Transporte, Farmacia, Salud, Educacion
 
 1. **Inicio**: botón a la planilla, plata propia + semáforo, "¿Puedo comprarlo?", por pagar por producto, plan para salir de deudas (gráfico Día / Mes / Año con Plan, Real y Si sigues así), gasto vs presupuesto (este mes día a día, o acumulado de meses hasta el fin del plan, con proyección). Los gráficos muestran los montos al pasar el mouse o tocar, dónde te desvías.
 2. **Registrar**: monto, descripción, medio, categoría; con Pareja, el % de la bolsa.
-3. **Revisar**: gastos sin categoría para asignarla.
+3. **Movimientos**: filtro Hoy, Semana, Mes o Todo; los dudosos arriba; categoría editable en cada movimiento.
 4. **Pareja**: monto a transferir, bolsas, gastos de ella, marcar movimientos como compartidos, saldar.
 5. **Saldos**: estimado según los correos + formulario para corregir con el banco.
 
@@ -105,7 +105,7 @@ Reglas técnicas: un solo archivo, sin dependencias externas; estilo iOS (claro 
 - [ ] Compras en dólares convertidas con el dólar del día.
 - [ ] Arriendo recalculado con la UF del mes.
 - [ ] Cierre mensual automático por correo.
-- [ ] Corregir cualquier movimiento desde la app.
+- [ ] Borrar un duplicado o corregir el monto desde la app.
 - [ ] Aviso al teléfono cuando la plata propia pase a negativo o cambie el semáforo.
 - [ ] Funcionar sin conexión con los últimos datos.
 - [ ] Revisión de suscripciones.

@@ -65,8 +65,14 @@
   button.main { width: 100%; margin-top: 20px; border: 0; border-radius: 14px; padding: 16px; font: inherit; font-weight: 600; background: var(--blue); color: #fff; }
   button.main:disabled { opacity: .5; }
   .muted { color: var(--gray); font-size: 13px; margin: 8px 4px; }
-  .pend { display: grid; grid-template-columns: 1fr auto; gap: 4px 12px; align-items: center; }
-  .pend select { grid-column: 1 / -1; background: var(--fill); padding: 10px 12px; }
+  .mov { display: flex; gap: 12px; align-items: flex-start; padding: 10px 0; border-bottom: 1px solid var(--line); }
+  .mov:last-child { border-bottom: 0; }
+  .mov.dudoso { box-shadow: inset 3px 0 0 var(--orange); padding-left: 10px; margin-left: -10px; }
+  .mtxt { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+  .mdesc { font-weight: 600; overflow-wrap: anywhere; }
+  .mtxt a { color: var(--blue); text-decoration: none; }
+  .mder { display: flex; flex-direction: column; align-items: flex-end; gap: 4px; }
+  .catsel { width: auto; max-width: 150px; font-size: 13px; padding: 4px 8px; border-radius: 8px; background: var(--fill); color: var(--ink); border: 0; }
   nav { position: fixed; left: 0; right: 0; bottom: 0; display: flex; justify-content: center; background: color-mix(in srgb, var(--card) 88%, transparent);
     backdrop-filter: blur(20px); -webkit-backdrop-filter: blur(20px); border-top: 0.5px solid var(--line); padding-bottom: env(safe-area-inset-bottom); }
   nav button { flex: 1; max-width: 110px; border: 0; background: none; color: var(--gray); font: inherit; font-size: 11px; padding: 8px 0 6px; display: flex; flex-direction: column; align-items: center; gap: 2px; }
@@ -178,8 +184,11 @@
   </section>
 
   <section id="v-revisar" class="view hidden">
-    <h1>Sin categoría</h1>
-    <div id="pendientes"></div>
+    <h1>Movimientos</h1>
+    <div class="seg" id="segMov"><button data-f="hoy">Hoy</button><button data-f="semana">Semana</button><button data-f="mes" class="on">Mes</button><button data-f="todo">Todo</button></div>
+    <p class="muted" id="movResumen"></p>
+    <div id="movDudosos"></div>
+    <div id="movLista"></div>
   </section>
 
   <section id="v-pareja" class="view hidden">
@@ -229,7 +238,7 @@
 <nav id="nav" class="hidden">
   <button data-v="inicio" class="on"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="2.5" y="6" width="19" height="13" rx="3"/><path d="M2.5 10h19M16 14.5h2"/></svg>Inicio</button>
   <button data-v="registrar"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><circle cx="12" cy="12" r="9.5"/><path d="M12 7.5v9M7.5 12h9"/></svg>Registrar</button>
-  <button data-v="revisar"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 6h16M4 12h10M4 18h7"/><circle cx="18" cy="17" r="3"/></svg><span>Revisar<span class="badge hidden" id="nBadge"></span></span></button>
+  <button data-v="revisar"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 6h16M4 12h10M4 18h7"/><circle cx="18" cy="17" r="3"/></svg><span>Movimientos<span class="badge hidden" id="nBadge"></span></span></button>
   <button data-v="pareja"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="8.5" cy="8" r="3.2"/><circle cx="16.5" cy="9" r="2.6"/><path d="M2.5 19c.6-3.2 3-5 6-5s5.4 1.8 6 5M14.5 14.2c.6-.2 1.3-.3 2-.3 2.4 0 4.3 1.5 4.8 4.1"/></svg><span id="nPareja">Pareja</span></button>
   <button data-v="saldos"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 10l9-6 9 6M5 10v8M9.5 10v8M14.5 10v8M19 10v8M3 20h18"/></svg>Saldos</button>
 </nav>
@@ -249,7 +258,7 @@
 
   // Auto-actualización: el ícono de la pantalla de inicio guarda su propia copia de la página.
   // Al abrir, compara esta versión con la publicada en GitHub y, si cambió, recarga sin caché.
-  var VERSION = '2026-12-30.4';
+  var VERSION = '2026-12-30.5';
   function revisarVersion() {
     fetch('index.html?nocache=' + Date.now(), { cache: 'no-store' }).then(function (r) { return r.text(); }).then(function (t) {
       var m = t.match(/var VERSION = '([^']+)'/);
@@ -314,14 +323,11 @@
       $('linkPlanilla').href = d.url_planilla; $('linkPlanilla').parentNode.classList.remove('hidden');
     }
     sim();
-    // Revisar
-    var lista = d.sin_categoria_lista || [];
-    $('nBadge').textContent = lista.length; $('nBadge').classList.toggle('hidden', !lista.length);
+    // Movimientos
     var opts = (d.categorias || []).map(function (c) { return '<option>' + esc(c) + '</option>'; }).join('');
-    $('pendientes').innerHTML = lista.length ? lista.map(function (p) {
-      return '<div class="card pend"><div><b>' + esc(p.desc) + '</b><div class="label">' + esc(p.fecha) + '</div></div><b>' + money(p.monto) + '</b>' +
-        '<select data-fila="' + p.fila + '" data-desc="' + esc(p.desc) + '"><option value="">Elegir categoría…</option>' + opts + '</select></div>';
-    }).join('') : '<div class="card"><div class="sem verde"><span class="dot" style="background:currentColor"></span>Todo categorizado</div></div>';
+    var dud = (d.movimientos || []).filter(function (m) { return m.dudoso && m.ciclo === d.ciclo_actual; }).length;
+    $('nBadge').textContent = dud; $('nBadge').classList.toggle('hidden', !dud);
+    movimientos();
     // Registrar
     if ($('rCat').options.length < 2) $('rCat').insertAdjacentHTML('beforeend', opts);
     if (!$('rMedio').children.length) {
@@ -597,7 +603,50 @@
       (q >= 0 ? 'Sí. Te quedarían ' + money(q) + ' de plata propia' : 'Sería deuda nueva por ' + money(-q)) + '</span>';
   }
 
-  $('pendientes').addEventListener('change', function (e) {
+  // ---------- Movimientos: filtro Hoy / Semana / Mes (ciclo) / Todo, dudosos arriba, categoría editable ----------
+  var filtroMov = 'mes', DIAS = ['dom', 'lun', 'mar', 'mié', 'jue', 'vie', 'sáb'];
+  function movimientos() {
+    if (!data) return;
+    var d = data, todos = d.movimientos || [], hoy = d.hoy || '', semana = '';
+    if (hoy) { var t = new Date(hoy + 'T12:00:00'); t.setDate(t.getDate() - 6); semana = t.toISOString().slice(0, 10); }
+    var lista = todos.filter(function (m) {
+      return filtroMov === 'hoy' ? m.f === hoy : filtroMov === 'semana' ? m.f >= semana && m.f <= hoy : filtroMov === 'mes' ? m.ciclo === d.ciclo_actual : true;
+    });
+    var esIngreso = function (m) { return m.cat === 'Ingreso' || m.medio === 'Transferencia recibida'; };
+    var gasto = 0, ingreso = 0;
+    lista.forEach(function (m) { if (esIngreso(m)) ingreso += m.monto || 0; else gasto += m.monto || 0; });
+    $('movResumen').textContent = lista.length ? lista.length + (lista.length === 1 ? ' movimiento' : ' movimientos') + ', salidas ' + money(gasto) + (ingreso ? ', entradas ' + money(ingreso) : '') : 'Sin movimientos en este período.';
+    var cats = d.categorias || [];
+    var fila = function (m) {
+      var sel = '<select class="catsel" data-fila="' + m.fila + '" data-desc="' + esc(m.desc) + '" aria-label="Categoría">' +
+        (cats.indexOf(m.cat) < 0 ? '<option selected>' + esc(m.cat) + '</option>' : '') +
+        cats.map(function (c) { return '<option' + (c === m.cat ? ' selected' : '') + '>' + esc(c) + '</option>'; }).join('') + '</select>';
+      var sub = [m.hora, m.medio].filter(Boolean).map(esc).join(', ');
+      if (m.link) sub += ', <a href="' + esc(m.link) + '" target="_blank" rel="noopener">correo</a>';
+      var monto = m.monto == null ? '<b class="ambar">Sin monto</b>' : '<b class="' + (esIngreso(m) ? 'verde' : '') + '">' + (esIngreso(m) ? '+' : '') + money(m.monto) + '</b>';
+      return '<div class="mov' + (m.dudoso ? ' dudoso' : '') + '"><div class="mtxt"><span class="mdesc">' + esc(m.desc) + '</span><span class="sub">' + sub + '</span>' +
+        (m.nota ? '<span class="sub' + (m.dudoso ? ' ambar' : '') + '">' + esc(m.nota) + '</span>' : '') + '</div>' +
+        '<div class="mder">' + monto + sel + '</div></div>';
+    };
+    var dudosos = lista.filter(function (m) { return m.dudoso; });
+    $('movDudosos').innerHTML = dudosos.length ? '<h2 class="ambar">Para revisar (' + dudosos.length + ')</h2><div class="card">' + dudosos.map(fila).join('') + '</div>' : '';
+    var html = '', dia = '';
+    lista.forEach(function (m) {
+      if (m.f !== dia) {
+        if (dia) html += '</div>';
+        dia = m.f; var dt = new Date(m.f + 'T12:00:00');
+        html += '<h2>' + (m.f === hoy ? 'Hoy' : DIAS[dt.getDay()] + ' ' + m.f.slice(8, 10) + '/' + m.f.slice(5, 7)) + '</h2><div class="card">';
+      }
+      html += fila(m);
+    });
+    $('movLista').innerHTML = html + (dia ? '</div>' : '');
+  }
+  $('segMov').addEventListener('click', function (e) {
+    var b = e.target.closest('button'); if (!b) return; filtroMov = b.dataset.f;
+    [].forEach.call($('segMov').children, function (x) { x.classList.toggle('on', x === b); });
+    movimientos();
+  });
+  $('v-revisar').addEventListener('change', function (e) {
     var s = e.target; if (!s.dataset.fila || !s.value) return;
     s.disabled = true;
     api({ accion: 'categorizar', fila: Number(s.dataset.fila), desc: s.dataset.desc, categoria: s.value }).then(function (r) {
