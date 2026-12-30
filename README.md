@@ -89,7 +89,7 @@ Vivienda, Bodega, Alimentacion, Delivery, Transporte, Farmacia, Salud, Educacion
 4. **Pareja**: monto a transferir, bolsas, gastos de ella, marcar movimientos como compartidos, saldar.
 5. **Saldos**: estimado según los correos + formulario para corregir con el banco.
 
-Reglas técnicas: un solo archivo, sin dependencias externas; estilo iOS (claro y oscuro); al cambiar la app se sube `VERSION` y el ícono se actualiza solo; la conexión (URL + clave) se guarda solo en el teléfono.
+Reglas técnicas: un solo archivo, sin dependencias externas; estilo iOS (claro y oscuro) con tokens semánticos (surface, ink, accent, ok, warn, bad, escala de espacio de 4 px y radios) definidos en un sistema de diseño propio; verde, ámbar y rojo solo hablan del estado de la plata; al cambiar la app se sube `VERSION` y el ícono se actualiza solo; la conexión (URL + clave) se guarda solo en el teléfono.
 
 ## Planilla: hojas
 
