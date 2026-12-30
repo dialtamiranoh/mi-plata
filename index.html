@@ -141,9 +141,10 @@
     <h2 id="gastoTitulo">Gasto del mes vs presupuesto</h2>
     <div class="card">
       <div id="gastoResumen"></div>
+      <div class="seg" id="segGasto"><button data-g="mes" class="on">Este mes</button><button data-g="meses">Acumulado de meses</button></div>
       <div class="leyenda"><span><i class="ln plan"></i>Presupuesto</span><span><i class="ln real"></i>Gastado</span><span><i class="ln proy"></i>Si sigues así</span></div>
       <div id="chartGasto"></div>
-      <p class="sub">Gasto de vida acumulado en el ciclo (sin cuotas ni pagos a deudas). Los gastos fijos suben el presupuesto el día en que tocan; lo variable, parejo.</p>
+      <p class="sub" id="gastoNota"></p>
     </div>
     <h2 id="catTitulo">Dónde te desvías este mes</h2>
     <div class="card" id="cats"></div>
@@ -240,7 +241,7 @@
 
   // Auto-actualización: el ícono de la pantalla de inicio guarda su propia copia de la página.
   // Al abrir, compara esta versión con la publicada en GitHub y, si cambió, recarga sin caché.
-  var VERSION = '2026-12-30.1';
+  var VERSION = '2026-12-30.2';
   function revisarVersion() {
     fetch('index.html?nocache=' + Date.now(), { cache: 'no-store' }).then(function (r) { return r.text(); }).then(function (t) {
       var m = t.match(/var VERSION = '([^']+)'/);
@@ -359,7 +360,9 @@
   }
 
   // Gasto de vida del ciclo: cuánto llevas contra lo que permite el presupuesto a la fecha, y cómo cerrarías el mes
+  var vistaGasto = 'mes';
   function gastoVsPlan(g, mes) {
+    if (vistaGasto === 'meses' && data && data.curva_gasto_meses) return gastoMeses(data.curva_gasto_meses);
     var card = $('chartGasto').parentNode;
     if (!g) { card.classList.add('hidden'); $('gastoTitulo').classList.add('hidden'); return; }
     card.classList.remove('hidden'); $('gastoTitulo').classList.remove('hidden');
@@ -373,7 +376,26 @@
       '<div class="row" style="margin-top:8px"><span class="label">Si sigues así cierras el mes en</span><b class="' + (okFin ? 'verde' : 'rojo') + '">' + money(g.proy_fin) + '</b></div>' +
       '<div class="row"><span class="label">Presupuesto del mes</span><b>' + money(g.plan_total) + '</b></div>';
     $('chartGasto').innerHTML = svgLineas(g, false);
+    $('gastoNota').textContent = 'Gasto de vida acumulado en el ciclo (sin cuotas ni pagos a deudas). Los gastos fijos suben el presupuesto el día en que tocan; lo variable, parejo.';
   }
+  function gastoMeses(g) {
+    $('gastoTitulo').textContent = 'Gasto acumulado vs presupuesto';
+    var dif = g.real_hoy - g.plan_hoy, difFin = g.proy_fin - g.plan_fin, ok = dif <= 0, okFin = difFin <= 0;
+    var txt = Math.abs(dif) < 1000 ? 'justo en el presupuesto' : ok ? money(-dif) + ' bajo el presupuesto acumulado' : money(dif) + ' sobre el presupuesto acumulado';
+    $('gastoResumen').innerHTML =
+      '<div class="label">Desde ' + esc(g.desde) + ' hasta hoy</div>' +
+      '<div class="meta-fecha ' + (ok ? 'verde' : 'rojo') + '">' + money(g.real_hoy) + ' <span class="label">de ' + money(g.plan_hoy) + '</span></div>' +
+      '<div class="sem ' + (ok ? 'verde' : 'rojo') + '"><span class="dot" style="background:currentColor"></span><span>' + txt + '</span></div>' +
+      '<div class="row" style="margin-top:8px"><span class="label">Si sigues así, a ' + esc(g.hasta) + '</span><b class="' + (okFin ? 'verde' : 'rojo') + '">' + money(g.proy_fin) + '</b></div>' +
+      '<div class="row"><span class="label">Presupuesto a ' + esc(g.hasta) + '</span><b>' + money(g.plan_fin) + '</b></div>';
+    $('chartGasto').innerHTML = svgLineas(g, g.labels.length <= 14);
+    $('gastoNota').textContent = 'Cada punto es el total acumulado al cierre de ese mes; el mes actual va con lo gastado hasta hoy. Llega hasta el fin del plan de deudas (' + g.hasta + ').';
+  }
+  $('segGasto').addEventListener('click', function (e) {
+    var b = e.target.closest('button'); if (!b) return; vistaGasto = b.dataset.g;
+    [].forEach.call($('segGasto').children, function (x) { x.classList.toggle('on', x === b); });
+    if (data) gastoVsPlan(data.curva_gasto, data.ciclo_nombre);
+  });
 
   // Gráfico de líneas: plan (punteado), real (sólido con cuadrados), proyección (punteado naranja)
   function svgLineas(c, conPuntos) {

@@ -75,7 +75,7 @@ Vivienda, Bodega, Alimentacion, Delivery, Transporte, Farmacia, Salud, Educacion
 
 ## App (`index.html`)
 
-1. **Inicio**: botón a la planilla, plata propia + semáforo, "¿Puedo comprarlo?", por pagar por producto, plan para salir de deudas (gráfico Día / Mes / Año con Plan, Real y Si sigues así), gasto del mes vs presupuesto (acumulado día a día con proyección al cierre), dónde te desvías.
+1. **Inicio**: botón a la planilla, plata propia + semáforo, "¿Puedo comprarlo?", por pagar por producto, plan para salir de deudas (gráfico Día / Mes / Año con Plan, Real y Si sigues así), gasto vs presupuesto (este mes día a día, o acumulado de meses hasta el fin del plan, con proyección), dónde te desvías.
 2. **Registrar**: monto, descripción, medio, categoría; con Pareja, el % de la bolsa.
 3. **Revisar**: gastos sin categoría para asignarla.
 4. **Pareja**: monto a transferir, bolsas, gastos de ella, marcar movimientos como compartidos, saldar.
