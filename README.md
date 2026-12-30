@@ -41,6 +41,14 @@ App web personal para salir de deudas sin generar deuda nueva, sabiendo en todo 
 - **Semáforo**: rojo si hay deuda nueva o la plata propia es ≤ 0; ámbar si el gasto va más rápido que el ritmo del mes (5% de tolerancia); verde si va dentro del plan.
 - **Ciclo** = mes del sueldo: un movimiento pertenece al ciclo del mes de (fecha + 1 día).
 
+### Control diario y seguimiento
+
+- **Límite de hoy** = lo que queda del presupuesto variable del mes repartido en los días que faltan. Si te pasas, la diferencia es lo que hay que poner o generar ese día; un ingreso registrado ese día lo compensa. Si no, se descuenta de los días siguientes.
+- **Alertas por correo** al llegar un movimiento: límite del día superado, categoría sobre su presupuesto, compra con tarjeta sin plata propia.
+- **Aviso diario** con el límite del día y pagos por vencer, y **resumen semanal** con el gasto de la semana, el mes, la deuda y la meta.
+- **Pagos del plan**: lo que el plan pide pagar a cada deuda en el mes contra lo pagado, con vencimiento.
+- Horas, días de pago y qué avisos se envían se configuran en la hoja Config.
+
 ### Plan de deudas
 
 - Método avalancha: primero la deuda con mayor tasa, respetando el pago mínimo de la tarjeta y pagando siempre el interés de la línea.
@@ -75,7 +83,7 @@ Vivienda, Bodega, Alimentacion, Delivery, Transporte, Farmacia, Salud, Educacion
 
 ## App (`index.html`)
 
-1. **Inicio**: botón a la planilla, plata propia + semáforo, "¿Puedo comprarlo?", por pagar por producto, plan para salir de deudas (gráfico Día / Mes / Año con Plan, Real y Si sigues así), gasto vs presupuesto (este mes día a día, o acumulado de meses hasta el fin del plan, con proyección). Los gráficos muestran los montos al pasar el mouse o tocar, dónde te desvías.
+1. **Inicio**: hoy puedes gastar (o cuánto compensar), botón a la planilla, plata propia + semáforo, "¿Puedo comprarlo?", por pagar por producto, pagos del plan del mes, plan para salir de deudas (gráfico Día / Mes / Año con Plan, Real y Si sigues así), gasto vs presupuesto (este mes día a día, o acumulado de meses hasta el fin del plan, con proyección). Los gráficos muestran los montos al pasar el mouse o tocar, dónde te desvías.
 2. **Registrar**: monto, descripción, medio, categoría; con Pareja, el % de la bolsa.
 3. **Movimientos**: filtro Hoy, Semana, Mes o Todo; los dudosos arriba; categoría editable en cada movimiento.
 4. **Pareja**: monto a transferir, bolsas, gastos de ella, marcar movimientos como compartidos, saldar.
@@ -100,12 +108,11 @@ Reglas técnicas: un solo archivo, sin dependencias externas; estilo iOS (claro 
 ## Backlog
 
 - [ ] Costo de cada compra en días de atraso de la salida de deudas.
-- [ ] Recordatorios de pago de tarjetas y de revisar saldos el día del sueldo.
+- [ ] Recordatorio de anotar saldos el día del sueldo.
 - [ ] Botón "Llegó el sueldo".
 - [ ] Compras en dólares convertidas con el dólar del día.
 - [ ] Arriendo recalculado con la UF del mes.
 - [ ] Cierre mensual automático por correo.
 - [ ] Borrar un duplicado o corregir el monto desde la app.
-- [ ] Aviso al teléfono cuando la plata propia pase a negativo o cambie el semáforo.
 - [ ] Funcionar sin conexión con los últimos datos.
 - [ ] Revisión de suscripciones.

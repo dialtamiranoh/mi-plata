@@ -131,6 +131,13 @@
 
   <section id="v-inicio" class="view hidden">
     <div class="titulo"><h1>Mi plata</h1><a id="abrirPlanilla" class="planilla hidden" target="_blank" rel="noopener" aria-label="Abrir planilla"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3.5" y="3.5" width="17" height="17" rx="3"/><path d="M3.5 9h17M3.5 14.5h17M9.5 9v11.5"/></svg>Planilla</a></div>
+    <div class="card hidden" id="hoyCard">
+      <div class="label" id="hoyLabel">Hoy puedes gastar</div>
+      <div class="hero" id="hoyMonto">-</div>
+      <div class="track" style="margin:8px 0 10px"><div class="fill" id="hoyBar"></div></div>
+      <div class="sub" id="hoyDetalle"></div>
+      <button class="main hidden" id="hoyCompensar" style="margin-top:12px">Registrar ingreso para compensar</button>
+    </div>
     <div class="card">
       <div class="label">Plata propia</div>
       <div class="hero" id="propia">-</div>
@@ -143,6 +150,8 @@
     </div>
     <h2>Por pagar</h2>
     <div class="card" id="porPagar"></div>
+    <h2 id="pagosTitulo" class="hidden">Pagos del plan este mes</h2>
+    <div class="card hidden" id="pagosPlan"></div>
     <h2>Plan para salir de deudas</h2>
     <div class="card">
       <div id="meta"></div>
@@ -258,7 +267,7 @@
 
   // Auto-actualización: el ícono de la pantalla de inicio guarda su propia copia de la página.
   // Al abrir, compara esta versión con la publicada en GitHub y, si cambió, recarga sin caché.
-  var VERSION = '2026-12-30.5';
+  var VERSION = '2026-12-30.6';
   function revisarVersion() {
     fetch('index.html?nocache=' + Date.now(), { cache: 'no-store' }).then(function (r) { return r.text(); }).then(function (t) {
       var m = t.match(/var VERSION = '([^']+)'/);
@@ -317,6 +326,8 @@
     }).join('') + '<div class="row"><span class="label">Deuda total, libre de deuda en ' + esc(d.libre_de_deuda || '-') + '</span><b>' + money(d.deuda_total) + '</b></div>';
     $('act').textContent = 'Saldos del banco al ' + (d.saldos_fecha || '-') + ', actualizado ' + (d.generado || '');
     planVsReal(d);
+    controlHoy(d.control);
+    pagosDelPlan(d.pagos_plan);
     pareja(d);
     if (/^https:\/\/docs\.google\.com\/spreadsheets\//.test(d.url_planilla || '')) {
       $('abrirPlanilla').href = d.url_planilla; $('abrirPlanilla').classList.remove('hidden');
@@ -596,11 +607,49 @@
 
   function sim() {
     if (!data) return;
-    var x = num($('simIn').value), q = Number(data.plata_propia) - x;
+    var x = num($('simIn').value), q = Number(data.plata_propia) - x, c = data.control;
     if (!x) { $('simOut').innerHTML = ''; return; }
-    $('simOut').className = 'sem ' + (q >= 0 ? 'verde' : 'rojo');
-    $('simOut').innerHTML = '<span class="dot" style="background:currentColor"></span><span>' +
-      (q >= 0 ? 'Sí. Te quedarían ' + money(q) + ' de plata propia' : 'Sería deuda nueva por ' + money(-q)) + '</span>';
+    var queda = c ? c.disponible_hoy - x : null, ok = q >= 0 && (queda == null || queda >= 0);
+    var txt = q < 0 ? 'No: sería deuda nueva por ' + money(-q) + ' (no tienes esa plata propia).'
+      : queda != null && queda < 0 ? 'No cabe en tu límite de hoy: te pasarías ' + money(-queda) + ', y tendrías que poner o generar esa plata hoy para compensar.'
+      : 'Sí. Te quedarían ' + money(queda != null ? queda : q) + (queda != null ? ' del límite de hoy.' : ' de plata propia.');
+    $('simOut').className = 'sem ' + (ok ? 'verde' : 'rojo');
+    $('simOut').innerHTML = '<span class="dot" style="background:currentColor"></span><span>' + txt + '</span>';
+  }
+
+  // Límite de hoy: lo que puedes gastar hoy en gastos variables; si te pasas, cuánto debes compensar
+  function controlHoy(c) {
+    $('hoyCard').classList.toggle('hidden', !c); if (!c) return;
+    var pasado = c.compensar_hoy > 0, usado = c.limite_hoy + c.ingreso_hoy > 0 ? c.gastado_hoy / (c.limite_hoy + c.ingreso_hoy) : (c.gastado_hoy > 0 ? 1 : 0);
+    $('hoyLabel').textContent = pasado ? 'Te pasaste del límite de hoy' : 'Hoy puedes gastar';
+    $('hoyMonto').textContent = money(pasado ? c.compensar_hoy : c.disponible_hoy);
+    $('hoyMonto').className = 'hero ' + (pasado ? 'rojo' : usado > 0.8 ? 'ambar' : 'verde');
+    $('hoyBar').style.width = Math.min(100, usado * 100).toFixed(1) + '%';
+    $('hoyBar').style.background = pasado ? 'var(--red)' : usado > 0.8 ? 'var(--orange)' : 'var(--green)';
+    $('hoyDetalle').textContent = (pasado
+      ? 'Para compensar, hoy tienes que poner o generar ' + money(c.compensar_hoy) + '. Si no, se descuenta de los días que quedan y mañana podrás gastar ' + money(c.limite_manana) + '.'
+      : 'Llevas ' + money(c.gastado_hoy) + ' de ' + money(c.limite_hoy) + (c.ingreso_hoy ? ' más ' + money(c.ingreso_hoy) + ' de ingresos de hoy' : '') + ' en gastos variables.') +
+      ' Quedan ' + c.dias_restantes + (c.dias_restantes === 1 ? ' día' : ' días') + ' y ' + money(Math.max(0, c.var_queda)) + ' del presupuesto variable del mes.';
+    $('hoyCompensar').classList.toggle('hidden', !pasado);
+    $('hoyCompensar').dataset.monto = c.compensar_hoy;
+  }
+  $('hoyCompensar').onclick = function () {
+    ver('registrar');
+    $('rMonto').value = money(Number(this.dataset.monto) || 0); $('rDesc').value = 'Compensación del límite de hoy';
+    [].forEach.call($('rMedio').children, function (b) { b.classList.toggle('on', b.dataset.m === 'Ingreso'); });
+  };
+
+  // Pagos que pide el plan en el ciclo, contra lo pagado según los correos
+  function pagosDelPlan(lista) {
+    var hay = lista && lista.length;
+    $('pagosTitulo').classList.toggle('hidden', !hay); $('pagosPlan').classList.toggle('hidden', !hay); if (!hay) return;
+    $('pagosPlan').innerHTML = lista.map(function (p) {
+      var cls = p.estado === 'pagado' ? 'verde' : p.estado === 'atrasado' ? 'rojo' : p.dias <= 3 ? 'ambar' : '';
+      var est = p.estado === 'pagado' ? 'Pagado' : p.estado === 'atrasado' ? 'Atrasado, venció el ' + p.vence_txt : p.dias === 0 ? 'Vence hoy' : 'Vence el ' + p.vence_txt;
+      var w = p.plan ? Math.min(100, p.pagado / p.plan * 100) : 0;
+      return '<div class="cat"><div class="top"><span>' + esc(p.deuda) + '<br><span class="sub"><span class="' + cls + '">' + esc(est) + '</span></span></span><b>' + money(p.pagado) + ' de ' + money(p.plan) + '</b></div>' +
+        '<div class="track"><div class="fill" style="width:' + w.toFixed(1) + '%;background:' + (p.estado === 'pagado' ? 'var(--green)' : p.estado === 'atrasado' ? 'var(--red)' : 'var(--blue)') + '"></div></div></div>';
+    }).join('') + '<p class="sub" style="margin-top:8px">Lo que dice el plan para salir de deudas a tiempo. Los pagos se reconocen solos desde los correos del banco.</p>';
   }
 
   // ---------- Movimientos: filtro Hoy / Semana / Mes (ciclo) / Todo, dudosos arriba, categoría editable ----------

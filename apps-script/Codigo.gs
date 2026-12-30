@@ -106,6 +106,11 @@ function config() {
     arriendo: [Number(kv.arriendo_min) || Infinity, Number(kv.arriendo_max) || -Infinity],
     internet: Number(kv.internet) || -1,
     reglas: reglasPropias,
+    pago: { cmr: Number(kv.pago_cmr_dia) || 15, visa: Number(kv.pago_visa_dia) || 7, linea: Number(kv.pago_linea_dia) || 5 },
+    alertas: !/^no/i.test(String(kv.alertas || 'si')),
+    avisoDiario: !/^no/i.test(String(kv.aviso_diario || 'si')), avisoHora: Math.min(23, Math.max(0, Number(kv.aviso_diario_hora) || 8)),
+    resumenSemanal: !/^no/i.test(String(kv.resumen_semanal || 'si')), resumenDia: String(kv.resumen_semanal_dia || 'domingo').toLowerCase(),
+    resumenHora: Math.min(23, Math.max(0, Number(kv.resumen_semanal_hora) || 20)),
   };
   return _cfg;
 }
@@ -136,6 +141,7 @@ function probar() { cargarDesde(Math.floor(Date.now() / 1000) - 5 * 86400, true)
 // Corre cada minuto. Solo abre la planilla si hay correos nuevos.
 function cargar() {
   try { registrarHistorial(false); } catch (e) { Logger.log('Historial: ' + e); }
+  try { asegurarTriggers(false); } catch (e) { Logger.log('Triggers: ' + e); }
   const props = PropertiesService.getScriptProperties();
   const desde = Number(props.getProperty('desde')) || Math.floor(Date.now() / 1000) - 2 * 86400;
   cargarDesde(desde, false);
@@ -178,6 +184,7 @@ function cargarDesde(desde, soloMostrar) {
     if (filas.length) hoja.getRange(hoja.getLastRow() + 1, 1, filas.length, 10).setValues(filas);
     if (saldo) saldar('Transferencia del ' + Utilities.formatDate(saldo, TZ, 'dd/MM'));
     avisarSinCategoria(filas);
+    if (filas.length) { try { vigilar(filas); } catch (e) { Logger.log('Vigilar: ' + e); } }
     guardarDesde(ahora);
   } finally {
     lock.releaseLock();
@@ -598,6 +605,45 @@ function curvaGastoPorMes(g, realMes, primerMov, kC, kPlanFin, vidaReal) {
   };
 }
 
+// ================= CONTROL DIARIO Y PAGOS DEL PLAN =================
+// Límite de hoy: lo que queda del presupuesto variable del mes (categorías con día 0 en Calendario),
+// repartido en los días que faltan, contando hoy. Lo gastado hoy no baja el límite de hoy, sí el de mañana.
+// Si te pasas, la diferencia es lo que tienes que poner o generar hoy para compensar: un ingreso extra de hoy
+// (categoría Ingreso) se descuenta del exceso; los ingresos extra de días anteriores suman al presupuesto que queda.
+function controlDiario(varDia, varPlan, N, hoy, cats, ingDia) {
+  ingDia = ingDia || [];
+  const suma = (a, b, e) => a.slice(b, e).reduce((x, v) => x + (v || 0), 0);
+  const hastaAyer = suma(varDia, 0, hoy - 1), hoyG = varDia[hoy - 1] || 0, ingAntes = suma(ingDia, 0, hoy - 1), ingHoy = ingDia[hoy - 1] || 0;
+  const base = varPlan + ingAntes - hastaAyer, diasRest = N - hoy + 1, limite = Math.max(0, Math.round(base / diasRest));
+  const disponible = Math.round(limite - hoyG + ingHoy);
+  const manana = diasRest > 1 ? Math.max(0, Math.round((base - hoyG + ingHoy) / (diasRest - 1))) : 0;
+  return {
+    limite_hoy: limite, gastado_hoy: Math.round(hoyG), ingreso_hoy: Math.round(ingHoy), disponible_hoy: disponible,
+    compensar_hoy: Math.max(0, -disponible), limite_manana: manana,
+    dias_restantes: diasRest, var_plan: Math.round(varPlan + ingAntes + ingHoy), var_gastado: Math.round(hastaAyer + hoyG), var_queda: Math.round(base - hoyG + ingHoy),
+    cats_excedidas: cats.filter(c => c.plan > 0 && c.gastado > c.plan && NO_VIDA.indexOf(c.cat) < 0)
+      .map(c => ({ cat: c.cat, gastado: c.gastado, plan: c.plan, exceso: c.gastado - c.plan })).sort((a, b) => b.exceso - a.exceso),
+  };
+}
+
+// Pagos a deudas que pide el plan en el ciclo (Widget: abono_cmr, abono_visa, abono_linea) contra lo pagado según los correos.
+// Vencimiento: día del mes del ciclo según la hoja Config (pago_cmr_dia, pago_visa_dia, pago_linea_dia).
+function pagosDelPlan(pagos, w, ciclo) {
+  const cfg = config(), y = ciclo.getFullYear(), mo = ciclo.getMonth(), hoy = new Date(); hoy.setHours(0, 0, 0, 0);
+  const defs = [
+    { deuda: 'CMR', plan: Number(w.abono_cmr) || 0, dia: cfg.pago.cmr, es: d => /CMR/i.test(d) },
+    { deuda: 'Visa', plan: Number(w.abono_visa) || 0, dia: cfg.pago.visa, es: d => /VISA/i.test(d) && !/USD/i.test(d) },
+    { deuda: 'Línea de crédito', plan: Number(w.abono_linea) || 0, dia: cfg.pago.linea, es: d => /L[IÍ]NEA/i.test(sinTildes(d)) },
+  ];
+  return defs.filter(x => x.plan > 0).map(x => {
+    const pagado = Math.round(pagos.filter(p => x.es(p.desc)).reduce((a, p) => a + p.monto, 0));
+    const vence = new Date(y, mo, Math.min(x.dia, new Date(y, mo + 1, 0).getDate())), dias = Math.round((vence - hoy) / 86400000);
+    const estado = pagado >= x.plan - 1000 ? 'pagado' : dias < 0 ? 'atrasado' : 'pendiente';
+    return { deuda: x.deuda, plan: Math.round(x.plan), pagado, falta: Math.max(0, Math.round(x.plan - pagado)),
+      vence: Utilities.formatDate(vence, TZ, 'yyyy-MM-dd'), vence_txt: vence.getDate() + ' de ' + MESES_L[vence.getMonth()], dias, estado };
+  });
+}
+
 function planVsReal(ss) {
   const res = ss.getSheetByName('Resumen Mes'), ciclo = new Date(res.getRange('B2').getValue()), kC = mesKey(ciclo);
   const cats = res.getRange('A8:C24').getValues().filter(r => r[0])
@@ -622,11 +668,15 @@ function planVsReal(ss) {
   let fijoReal = 0, varReal = 0, fijoPlan = 0, varPlan = 0;
   Object.keys(cal).forEach(c => { if (NO_VIDA.indexOf(c) >= 0) return; if (cal[c].dia > 0) fijoPlan += cal[c].plan; else varPlan += cal[c].plan; });
   const hoja = ss.getSheetByName(HOJA), n = hoja.getLastRow() - 1;
-  const realDia = Array(N).fill(0), realCat = {}, realMes = {};
+  const realDia = Array(N).fill(0), varDia = Array(N).fill(0), ingDia = Array(N).fill(0), realCat = {}, realMes = {}, pagos = [];
+  const esVariable = c => c !== 'Ajuste familiar' && !((cal[c] || {}).dia > 0);
   let primerMov = null;
   if (n > 0) hoja.getRange(2, 1, n, 7).getValues().forEach(r => {
     if (!r[0]) return;
     const f = new Date(r[0]); if (!primerMov || f < primerMov) primerMov = f;
+    if (r[6] === 'Deuda' && mesKey(new Date(r[2])) === kC) pagos.push({ desc: String(r[3]), monto: Number(r[4]) || 0, f });
+    if (r[6] === 'Ingreso' && mesKey(new Date(r[2])) === kC)   // ingresos extra (el sueldo no se anota aquí): compensan el gasto
+      ingDia[Math.min(N - 1, Math.max(0, Math.floor((f - inicio) / 86400000)))] += Number(r[4]) || 0;
     if (NO_VIDA.indexOf(r[6]) >= 0) return;
     let m = Number(r[4]) || 0;
     if (r[6] === 'Ajuste familiar' && r[5] === 'Transferencia recibida') m = -m;   // lo que devuelve la pareja resta
@@ -636,7 +686,10 @@ function planVsReal(ss) {
     realCat[r[6]] = (realCat[r[6]] || 0) + m;
     const i = Math.min(N - 1, Math.max(0, Math.floor((new Date(r[0]) - inicio) / 86400000)));
     realDia[i] += m;
+    if (esVariable(r[6])) varDia[i] += m;
   });
+  const control = controlDiario(varDia, varPlan, N, hoy, cats, ingDia);
+  const pagosPlan = pagosDelPlan(pagos, widgetVals(ss), ciclo);
   const varProy = hoy >= 10 ? varReal * N / hoy : varReal + varPlan * (N - hoy) / N;
   const vidaReal = Math.round(Math.max(fijoReal, fijoPlan) + varProy);
   const curvaGasto = curvaDelGasto(cal, realDia, realCat, N, hoy, varReal, varProy);
@@ -672,6 +725,7 @@ function planVsReal(ss) {
   const atraso = kProyFin == null ? null : kProyFin - kPlanFin;
   return {
     plan_categorias: cats, ciclo_nombre: MESES_L[kC % 12], curva_gasto: curvaGasto, curva_gasto_meses: curvaGastoMeses,
+    control, pagos_plan: pagosPlan,
     meta: { fin_plan: nombreMes(kPlanFin), fin_proy: kProyFin == null ? 'más de 6 años' : nombreMes(kProyFin), atraso_meses: atraso,
       vida_plan: Math.round(P.vidaPlan), vida_real: vidaReal, deuda_hoy: dr.total, deuda_plan_hoy: pM[kC] },
     curvas: {
@@ -919,4 +973,111 @@ function guardarSaldos(b) {
   w.getRange('B47').setValue(v.visaUsd);     // Visa internacional por pagar (USD)
   w.getRange('B48').setValue(v.cmr);         // CMR por pagar
   return { ok: true };
+}
+
+// ================= SEGUIMIENTO: ALERTAS, AVISO DIARIO Y RESUMEN SEMANAL =================
+// Los correos llegan a tu propia cuenta (notificación en el iPhone). Se activan o desactivan en la hoja Config.
+const fmtD = (d, f) => Utilities.formatDate(d, TZ, f || 'yyyy-MM-dd');
+const plata = v => (Number(v) < 0 ? '-$' : '$') + Math.abs(Math.round(Number(v) || 0)).toLocaleString('es-CL');
+
+function correo(asunto, lineas) {
+  const url = String(widgetVals(SpreadsheetApp.openById(SPREADSHEET_ID)).url_app_web || '');
+  MailApp.sendEmail(Session.getEffectiveUser().getEmail(), 'Mi plata: ' + asunto, lineas.join('\n') + (url ? '\n\nAbrir la app: ' + url : ''));
+}
+
+function cicloActualKey(ss) { return fmtD(new Date(ss.getSheetByName('Resumen Mes').getRange('B2').getValue()), 'yyyy-MM'); }
+
+// Revisa los movimientos que acaban de llegar y avisa una sola vez por día (límite, deuda nueva) o por ciclo (categoría).
+function vigilar(filas) {
+  if (!config().alertas) return;
+  SpreadsheetApp.flush();
+  const ss = SpreadsheetApp.openById(SPREADSHEET_ID), pv = planVsReal(ss), c = pv.control, w = widgetVals(ss);
+  const props = PropertiesService.getScriptProperties(), hoyS = fmtD(new Date()), ciclo = cicloActualKey(ss);
+  const una = k => { if (props.getProperty(k)) return false; props.setProperty(k, '1'); return true; };
+  const compras = filas.filter(f => ['Ingreso', 'Deuda', 'Educacion', 'Ahorro', 'Ajuste familiar'].indexOf(f[6]) < 0 && Number(f[4]) > 0);
+  if (!compras.length) return;
+  const avisos = [];
+  if (compras.some(f => fmtD(f[0]) === hoyS) && c.disponible_hoy < 0 && una('al_lim_' + hoyS))
+    avisos.push(['Te pasaste del límite de hoy: compensa ' + plata(c.compensar_hoy), 'Te pasaste del límite de hoy: llevas ' + plata(c.gastado_hoy) + ' de ' + plata(c.limite_hoy) +
+      '. Para compensar hoy tienes que poner o generar ' + plata(c.compensar_hoy) + ' (anótalo en la app como Ingreso). Si no, se descuenta de los días que quedan y mañana podrás gastar ' + plata(c.limite_manana) + '.']);
+  c.cats_excedidas.forEach(x => {
+    if (compras.some(f => f[6] === x.cat) && una('al_cat_' + ciclo + '_' + x.cat))
+      avisos.push([x.cat + ' pasó su presupuesto', x.cat + ' pasó su presupuesto del mes: ' + plata(x.gastado) + ' de ' + plata(x.plan) + ' (' + plata(x.exceso) + ' de más).']);
+  });
+  const tarjeta = compras.filter(f => /^(Visa|CMR)/i.test(String(f[5])));
+  if (tarjeta.length && Number(w.plata_propia) < 0 && una('al_deuda_' + hoyS))
+    avisos.push(['Compra con tarjeta sin plata propia', 'Compraste con tarjeta sin plata propia: ' + tarjeta.map(f => plata(f[4]) + ' en ' + f[3]).join(', ') +
+      '. Tu plata propia es ' + plata(w.plata_propia) + ', así que esto es deuda nueva y atrasa la salida de deudas.']);
+  if (avisos.length) correo(avisos[0][0], avisos.map(a => a[1]).concat(['', 'Hoy te quedan ' + plata(Math.max(0, c.disponible_hoy)) + ' para gastos variables.']));
+}
+
+function lineasPagos(pagos, soloUrgentes) {
+  return pagos.filter(p => p.estado !== 'pagado' && (!soloUrgentes || p.dias <= 3)).map(p =>
+    (p.estado === 'atrasado' ? 'Atrasado: ' : p.dias === 0 ? 'Vence hoy: ' : 'Vence el ' + p.vence_txt + ': ') +
+    p.deuda + ', el plan dice pagar ' + plata(p.plan) + (p.pagado ? ' (llevas ' + plata(p.pagado) + ', faltan ' + plata(p.falta) + ')' : '') + '.');
+}
+
+// Cada mañana: el límite del día, pagos por vencer y desvíos.
+function avisoDiario() {
+  const cfg = config(); if (!cfg.avisoDiario) return;
+  const ss = SpreadsheetApp.openById(SPREADSHEET_ID), pv = planVsReal(ss), c = pv.control, w = widgetVals(ss), m = pv.meta;
+  const l = [];
+  l.push(c.var_queda > 0 ? 'Hoy puedes gastar ' + plata(c.limite_hoy) + ' en gastos variables. Quedan ' + c.dias_restantes + (c.dias_restantes === 1 ? ' día' : ' días') + ' y ' + plata(c.var_queda) + ' del presupuesto variable del mes.'
+    : 'Ya usaste todo el presupuesto variable del mes (te pasaste ' + plata(-c.var_queda) + '). Hoy el límite es $0.');
+  const pagos = lineasPagos(pv.pagos_plan || [], true); if (pagos.length) l.push('', 'Pagos del plan:'), pagos.forEach(x => l.push('- ' + x));
+  if (c.cats_excedidas.length) l.push('', 'Categorías sobre su presupuesto:'), c.cats_excedidas.slice(0, 3).forEach(x => l.push('- ' + x.cat + ': ' + plata(x.gastado) + ' de ' + plata(x.plan)));
+  if (Number(w.plata_propia) <= 0) l.push('', 'Tu plata propia es ' + plata(w.plata_propia) + ': cualquier compra con tarjeta es deuda nueva.');
+  l.push('', 'Meta: libre de deudas en ' + m.fin_plan + '. Si sigues así: ' + m.fin_proy + '.');
+  correo(c.var_queda > 0 ? 'hoy puedes gastar ' + plata(c.limite_hoy) : 'presupuesto variable agotado', l);
+  limpiarAlertas();
+}
+
+// Cada semana: gasto de los últimos 7 días contra el presupuesto, el mes, la deuda y los pagos.
+function resumenSemanal() {
+  const cfg = config(); if (!cfg.resumenSemanal) return;
+  const ss = SpreadsheetApp.openById(SPREADSHEET_ID), pv = planVsReal(ss), g = pv.curva_gasto, m = pv.meta;
+  const hoy = new Date(), desde = new Date(hoy.getFullYear(), hoy.getMonth(), hoy.getDate() - 6), porCat = {};
+  let semana = 0;
+  const hoja = ss.getSheetByName(HOJA), n = hoja.getLastRow() - 1;
+  if (n > 0) hoja.getRange(2, 1, n, 7).getValues().forEach(r => {
+    if (!r[0] || new Date(r[0]) < desde || NO_VIDA.indexOf(r[6]) >= 0) return;
+    const v = (r[6] === 'Ajuste familiar' && r[5] === 'Transferencia recibida' ? -1 : 1) * (Number(r[4]) || 0);
+    semana += v; porCat[r[6]] = (porCat[r[6]] || 0) + v;
+  });
+  const presSemana = Math.round(g.plan_total * 7 / g.dias), top = Object.keys(porCat).sort((a, b) => porCat[b] - porCat[a]).slice(0, 4);
+  const l = ['Últimos 7 días: gastaste ' + plata(semana) + ' en gastos de vida; el presupuesto de una semana es ' + plata(presSemana) +
+    (semana > presSemana ? ' (' + plata(semana - presSemana) + ' de más).' : ' (' + plata(presSemana - semana) + ' bajo el presupuesto).')];
+  if (top.length) l.push('', 'En qué se fue:'), top.forEach(k => l.push('- ' + k + ': ' + plata(porCat[k])));
+  l.push('', 'En el mes: llevas ' + plata(g.real_hoy) + ' de ' + plata(g.plan_hoy) + ' presupuestados a la fecha. Si sigues así cierras en ' + plata(g.proy_fin) + ' de ' + plata(g.plan_total) + '.');
+  const exc = pv.control.cats_excedidas; if (exc.length) l.push('Sobre presupuesto: ' + exc.slice(0, 3).map(x => x.cat + ' (' + plata(x.exceso) + ' de más)').join(', ') + '.');
+  l.push('', 'Deuda: ' + plata(m.deuda_hoy) + ' hoy; el plan esperaba ' + plata(m.deuda_plan_hoy) + '.');
+  l.push('Meta: libre de deudas en ' + m.fin_plan + '. Si sigues así: ' + m.fin_proy +
+    (m.atraso_meses > 0 ? ' (' + m.atraso_meses + (m.atraso_meses === 1 ? ' mes' : ' meses') + ' de atraso).' : m.atraso_meses < 0 ? ' (adelantado).' : '.'));
+  const pagos = lineasPagos(pv.pagos_plan || [], false); if (pagos.length) l.push('', 'Pagos del plan pendientes:'), pagos.forEach(x => l.push('- ' + x));
+  correo('resumen semanal, gastaste ' + plata(semana) + ' de ' + plata(presSemana), l);
+}
+
+// Borra las marcas de alertas ya enviadas de días y ciclos anteriores.
+function limpiarAlertas() {
+  const props = PropertiesService.getScriptProperties(), hoyS = fmtD(new Date()), ciclo = cicloActualKey(SpreadsheetApp.openById(SPREADSHEET_ID));
+  Object.keys(props.getProperties()).forEach(k => {
+    if (/^al_(lim|deuda)_/.test(k) && k.indexOf(hoyS) < 0) props.deleteProperty(k);
+    if (/^al_cat_/.test(k) && k.indexOf('al_cat_' + ciclo) !== 0) props.deleteProperty(k);
+  });
+}
+
+// Crea o ajusta los triggers del aviso diario y el resumen semanal según la hoja Config. Lo llama cargar() una vez por hora.
+const DIAS_SEMANA = { lunes: 'MONDAY', martes: 'TUESDAY', miercoles: 'WEDNESDAY', jueves: 'THURSDAY', viernes: 'FRIDAY', sabado: 'SATURDAY', domingo: 'SUNDAY' };
+function asegurarTriggers(forzar) {
+  const props = PropertiesService.getScriptProperties(), ahora = Date.now();
+  if (!forzar && ahora - Number(props.getProperty('trig_check') || 0) < 3600000) return;
+  props.setProperty('trig_check', String(ahora));
+  const cfg = config(), dia = DIAS_SEMANA[sinTildes(cfg.resumenDia)] || 'SUNDAY';
+  const firma = [cfg.avisoDiario, cfg.avisoHora, cfg.resumenSemanal, dia, cfg.resumenHora].join('|');
+  const ts = ScriptApp.getProjectTriggers(), tiene = h => ts.some(t => t.getHandlerFunction() === h);
+  if (props.getProperty('trig_firma') === firma && (!cfg.avisoDiario || tiene('avisoDiario')) && (!cfg.resumenSemanal || tiene('resumenSemanal'))) return;
+  ts.forEach(t => { if (['avisoDiario', 'resumenSemanal'].indexOf(t.getHandlerFunction()) >= 0) ScriptApp.deleteTrigger(t); });
+  if (cfg.avisoDiario) ScriptApp.newTrigger('avisoDiario').timeBased().everyDays(1).atHour(cfg.avisoHora).create();
+  if (cfg.resumenSemanal) ScriptApp.newTrigger('resumenSemanal').timeBased().onWeekDay(ScriptApp.WeekDay[dia]).atHour(cfg.resumenHora).create();
+  props.setProperty('trig_firma', firma);
 }
