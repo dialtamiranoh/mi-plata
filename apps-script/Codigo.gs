@@ -545,6 +545,33 @@ function simular(ini, k0, vida, P) {
   return out;
 }
 
+// Gasto de vida acumulado del ciclo, día a día: presupuesto (los fijos en su día del Calendario, lo variable parejo),
+// real hasta hoy y proyección al cierre (fijos pendientes en su día, variable al ritmo actual).
+function curvaDelGasto(cal, realDia, realCat, N, hoy, varReal, varProy) {
+  const planDia = Array(N).fill(0), proyDia = Array(N).fill(0);
+  Object.keys(cal).forEach(c => {
+    if (NO_VIDA.indexOf(c) >= 0 || !cal[c].plan) return;
+    const { dia, plan } = cal[c];
+    if (dia > 0) {
+      planDia[Math.min(N, dia) - 1] += plan;
+      const pend = Math.max(0, plan - (realCat[c] || 0));                // fijo que aún no se paga
+      if (pend && hoy < N) proyDia[Math.min(N, Math.max(dia, hoy + 1)) - 1] += pend;
+    } else for (let i = 0; i < N; i++) planDia[i] += plan / N;
+  });
+  const ritmo = hoy < N ? Math.max(0, varProy - varReal) / (N - hoy) : 0;
+  for (let i = hoy; i < N; i++) proyDia[i] += ritmo;
+  const acum = a => { let t = 0; return a.map(v => Math.round(t += v)); };
+  const plan = acum(planDia), realAc = acum(realDia), proyAc = acum(proyDia);
+  const realHoy = realAc[hoy - 1];
+  return {
+    titulo: 'Gasto de vida acumulado vs presupuesto', labels: Array.from({ length: N }, (_, i) => String(i + 1)),
+    plan, real: realAc.map((v, i) => (i < hoy ? v : null)),
+    proy: hoy < N ? proyAc.map((v, i) => (i < hoy - 1 ? null : realHoy + v)) : null,
+    hoy, dias: N, plan_total: plan[N - 1], plan_hoy: plan[hoy - 1], real_hoy: realHoy,
+    proy_fin: hoy < N ? realHoy + proyAc[N - 1] : realHoy,
+  };
+}
+
 function planVsReal(ss) {
   const res = ss.getSheetByName('Resumen Mes'), ciclo = new Date(res.getRange('B2').getValue()), kC = mesKey(ciclo);
   const cats = res.getRange('A8:C24').getValues().filter(r => r[0])
@@ -569,12 +596,19 @@ function planVsReal(ss) {
   let fijoReal = 0, varReal = 0, fijoPlan = 0, varPlan = 0;
   Object.keys(cal).forEach(c => { if (NO_VIDA.indexOf(c) >= 0) return; if (cal[c].dia > 0) fijoPlan += cal[c].plan; else varPlan += cal[c].plan; });
   const hoja = ss.getSheetByName(HOJA), n = hoja.getLastRow() - 1;
+  const realDia = Array(N).fill(0), realCat = {};
   if (n > 0) hoja.getRange(2, 1, n, 7).getValues().forEach(r => {
     if (!r[0] || mesKey(new Date(r[2])) !== kC || NO_VIDA.indexOf(r[6]) >= 0) return;
-    const m = Number(r[4]) || 0; if ((cal[r[6]] || {}).dia > 0) fijoReal += m; else varReal += m;
+    let m = Number(r[4]) || 0;
+    if (r[6] === 'Ajuste familiar' && r[5] === 'Transferencia recibida') m = -m;   // lo que devuelve la pareja resta
+    if ((cal[r[6]] || {}).dia > 0) fijoReal += m; else varReal += m;
+    realCat[r[6]] = (realCat[r[6]] || 0) + m;
+    const i = Math.min(N - 1, Math.max(0, Math.floor((new Date(r[0]) - inicio) / 86400000)));
+    realDia[i] += m;
   });
   const varProy = hoy >= 10 ? varReal * N / hoy : varReal + varPlan * (N - hoy) / N;
   const vidaReal = Math.round(Math.max(fijoReal, fijoPlan) + varProy);
+  const curvaGasto = curvaDelGasto(cal, realDia, realCat, N, hoy, varReal, varProy);
 
   // Deuda real: hoy + fotos del Historial
   const w = widgetVals(ss), dr = deudaReal(w), historial = [];
@@ -605,7 +639,7 @@ function planVsReal(ss) {
 
   const atraso = kProyFin == null ? null : kProyFin - kPlanFin;
   return {
-    plan_categorias: cats, ciclo_nombre: MESES_L[kC % 12],
+    plan_categorias: cats, ciclo_nombre: MESES_L[kC % 12], curva_gasto: curvaGasto,
     meta: { fin_plan: nombreMes(kPlanFin), fin_proy: kProyFin == null ? 'más de 6 años' : nombreMes(kProyFin), atraso_meses: atraso,
       vida_plan: Math.round(P.vidaPlan), vida_real: vidaReal, deuda_hoy: dr.total, deuda_plan_hoy: pM[kC] },
     curvas: {

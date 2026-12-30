@@ -138,6 +138,13 @@
       <div id="chart"></div>
       <p class="sub" id="chartNota"></p>
     </div>
+    <h2 id="gastoTitulo">Gasto del mes vs presupuesto</h2>
+    <div class="card">
+      <div id="gastoResumen"></div>
+      <div class="leyenda"><span><i class="ln plan"></i>Presupuesto</span><span><i class="ln real"></i>Gastado</span><span><i class="ln proy"></i>Si sigues así</span></div>
+      <div id="chartGasto"></div>
+      <p class="sub">Gasto de vida acumulado en el ciclo (sin cuotas ni pagos a deudas). Los gastos fijos suben el presupuesto el día en que tocan; lo variable, parejo.</p>
+    </div>
     <h2 id="catTitulo">Dónde te desvías este mes</h2>
     <div class="card" id="cats"></div>
     <p class="muted" id="act"></p>
@@ -233,7 +240,7 @@
 
   // Auto-actualización: el ícono de la pantalla de inicio guarda su propia copia de la página.
   // Al abrir, compara esta versión con la publicada en GitHub y, si cambió, recarga sin caché.
-  var VERSION = '2026-12-29.1';
+  var VERSION = '2026-12-30.1';
   function revisarVersion() {
     fetch('index.html?nocache=' + Date.now(), { cache: 'no-store' }).then(function (r) { return r.text(); }).then(function (t) {
       var m = t.match(/var VERSION = '([^']+)'/);
@@ -339,6 +346,7 @@
       '<div class="row"><span class="label">Gasto de vida que permite el plan</span><b>' + money(m.vida_plan) + '</b></div>' +
       '<div class="row"><span class="label">Deuda hoy · según el plan</span><b>' + money(m.deuda_hoy) + ' · ' + money(m.deuda_plan_hoy) + '</b></div>';
     dibujar((d.curvas || {})[resol]);
+    gastoVsPlan(d.curva_gasto, d.ciclo_nombre);
     var cats = (d.plan_categorias || []).slice().sort(function (a, b) { return (b.gastado - b.plan) - (a.gastado - a.plan); });
     $('catTitulo').textContent = 'Dónde te desvías en ' + (d.ciclo_nombre || 'este mes');
     $('cats').innerHTML = '<div class="label" style="margin-bottom:8px">Gastado contra plan del mes (la raya es el plan)</div>' + cats.map(function (c) {
@@ -350,13 +358,29 @@
     }).join('');
   }
 
+  // Gasto de vida del ciclo: cuánto llevas contra lo que permite el presupuesto a la fecha, y cómo cerrarías el mes
+  function gastoVsPlan(g, mes) {
+    var card = $('chartGasto').parentNode;
+    if (!g) { card.classList.add('hidden'); $('gastoTitulo').classList.add('hidden'); return; }
+    card.classList.remove('hidden'); $('gastoTitulo').classList.remove('hidden');
+    $('gastoTitulo').textContent = 'Gasto de ' + (mes || 'este mes') + ' vs presupuesto';
+    var dif = g.real_hoy - g.plan_hoy, difFin = g.proy_fin - g.plan_total, ok = dif <= 0, okFin = difFin <= 0;
+    var txt = Math.abs(dif) < 1000 ? 'justo en el presupuesto' : ok ? money(-dif) + ' bajo el presupuesto a la fecha' : money(dif) + ' sobre el presupuesto a la fecha';
+    $('gastoResumen').innerHTML =
+      '<div class="label">Día ' + g.hoy + ' de ' + g.dias + '</div>' +
+      '<div class="meta-fecha ' + (ok ? 'verde' : 'rojo') + '">' + money(g.real_hoy) + ' <span class="label">de ' + money(g.plan_hoy) + '</span></div>' +
+      '<div class="sem ' + (ok ? 'verde' : 'rojo') + '"><span class="dot" style="background:currentColor"></span><span>' + txt + '</span></div>' +
+      '<div class="row" style="margin-top:8px"><span class="label">Si sigues así cierras el mes en</span><b class="' + (okFin ? 'verde' : 'rojo') + '">' + money(g.proy_fin) + '</b></div>' +
+      '<div class="row"><span class="label">Presupuesto del mes</span><b>' + money(g.plan_total) + '</b></div>';
+    $('chartGasto').innerHTML = svgLineas(g, false);
+  }
+
   // Gráfico de líneas: plan (punteado), real (sólido con cuadrados), proyección (punteado naranja)
-  function dibujar(c) {
-    if (!c) { $('chart').innerHTML = ''; return; }
+  function svgLineas(c, conPuntos) {
     var L = c.labels || [], n = L.length, W = 340, H = 220, ml = 46, mr = 8, mt = 10, mb = 26;
     var all = [].concat(c.plan || [], c.real || [], c.proy || []).filter(function (v) { return v != null; });
     var maxV = Math.max.apply(null, all.concat([1])), paso = Math.pow(10, Math.floor(Math.log10(maxV))), top = Math.ceil(maxV / paso) * paso;
-    if (top / paso <= 3) paso = paso / 2;
+    if (top / paso <= 3) { paso = paso / 2; top = Math.ceil(maxV / paso) * paso; }
     var x = function (i) { return ml + (n <= 1 ? 0 : (W - ml - mr) * i / (n - 1)); }, y = function (v) { return mt + (H - mt - mb) * (1 - v / top); };
     var g = '';
     for (var v = 0; v <= top + 1; v += paso) g += '<line x1="' + ml + '" x2="' + (W - mr) + '" y1="' + y(v) + '" y2="' + y(v) + '" stroke="var(--line)"/><text x="' + (ml - 6) + '" y="' + (y(v) + 4) + '" text-anchor="end">' + corto(v) + '</text>';
@@ -374,15 +398,20 @@
       return out;
     };
     var puntos = function (arr, color, cuadrado) {
-      if (!arr || n > 40) return ''; var out = '';
+      if (!arr || n > 40 || !conPuntos) return ''; var out = '';
       arr.forEach(function (v, i) { if (v == null) return; out += cuadrado ? '<rect x="' + (x(i) - 4) + '" y="' + (y(v) - 4) + '" width="8" height="8" fill="' + color + '"/>' : '<circle cx="' + x(i) + '" cy="' + y(v) + '" r="3.5" fill="' + color + '"/>'; });
       return out;
     };
-    var realPts = (c.real || []).filter(function (v) { return v != null; }).length;
-    $('chart').innerHTML = '<svg viewBox="0 0 ' + W + ' ' + H + '" width="100%" role="img" aria-label="' + esc(c.titulo) + '">' + g +
+    return '<svg viewBox="0 0 ' + W + ' ' + H + '" width="100%" role="img" aria-label="' + esc(c.titulo) + '">' + g +
       linea(c.plan, 'var(--gray)', '6 5', 2.5) + puntos(c.plan, 'var(--gray)') +
       linea(c.proy, 'var(--orange)', '2 5', 3) +
       linea(c.real, 'var(--blue)', '', 3) + puntos(c.real, 'var(--blue)', true) + '</svg>';
+  }
+
+  function dibujar(c) {
+    if (!c) { $('chart').innerHTML = ''; return; }
+    var realPts = (c.real || []).filter(function (v) { return v != null; }).length;
+    $('chart').innerHTML = svgLineas(c, true);
     $('chartNota').textContent = resol === 'dia' ? 'La línea real se arma con una foto diaria de tu deuda; se va llenando día a día.'
       : realPts <= 1 ? 'La línea real parte hoy: cada fin de mes se agrega un punto con tu deuda real.' : '';
   }
