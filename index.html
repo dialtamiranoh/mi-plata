@@ -368,6 +368,15 @@
   </div>
   <p class="nota" id="stNota"></p>
 </div>
+<div class="sheet hidden" id="sheetCat" role="dialog" aria-modal="true" aria-labelledby="ctT">
+  <div class="grabber"></div>
+  <div class="sheetbar"><button class="x" id="cCancel">Cancelar</button><span class="ttl" id="ctT">Nueva categoría</span><button class="ok" id="cGo">Crear</button></div>
+  <div class="group">
+    <label class="cell"><span>Nombre</span><input id="cNom" maxlength="30" placeholder="Mascotas, regalos, gimnasio" autocomplete="off"></label>
+    <label class="cell"><span>Cuenta en</span><select id="cPadre"></select><svg class="chev" viewBox="0 0 8 14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M1 1l6 6-6 6"/></svg></label>
+  </div>
+  <p class="nota" id="cNota"></p>
+</div>
 <div class="dim top hidden" id="dimA"></div>
 <div class="alerta hidden" id="alerta" role="alertdialog" aria-modal="true" aria-labelledby="alT" aria-describedby="alP">
   <div class="body"><h4 id="alT"></h4><p id="alP"></p></div>
@@ -397,7 +406,7 @@
 
   // Auto-actualización: el ícono de la pantalla de inicio guarda su propia copia de la página.
   // Al abrir, compara esta versión con la publicada en GitHub y, si cambió, recarga sin caché.
-  var VERSION = '2026-12-31.1';
+  var VERSION = '2026-12-31.2';
   function revisarVersion() {
     fetch('index.html?nocache=' + Date.now(), { cache: 'no-store' }).then(function (r) { return r.text(); }).then(function (t) {
       var m = t.match(/var VERSION = '([^']+)'/);
@@ -481,7 +490,7 @@
     $('nBadge').textContent = dud; $('nBadge').classList.toggle('hidden', !dud);
     movimientos();
     // Registrar
-    if ($('rCat').options.length < 2) $('rCat').insertAdjacentHTML('beforeend', opts);
+    llenarCats($('rCat'), d.categorias || [], '<option value="">Automática</option>', '');
     if (!$('rMedio').children.length) {
       (d.medios || []).forEach(function (m, i) {
         var b = document.createElement('button'); b.className = 'chip' + (m === 'Efectivo' ? ' on' : ''); b.type = 'button';
@@ -662,7 +671,7 @@
   // ---------- Cuentas compartidas ----------
   // ---------- Hojas modales y alerta (patrones de iOS) ----------
   function abrirSheet(id) { cerrarSheets(); $('dim').classList.remove('hidden'); $(id).classList.remove('hidden'); }
-  function cerrarSheets() { ['dim', 'sheetComp', 'sheetElla', 'sheetEst'].forEach(function (id) { $(id).classList.add('hidden'); }); }
+  function cerrarSheets() { ['dim', 'sheetComp', 'sheetElla', 'sheetEst', 'sheetCat'].forEach(function (id) { $(id).classList.add('hidden'); }); }
   $('dim').onclick = cerrarSheets;
   [].forEach.call(document.querySelectorAll('[data-cerrar]'), function (b) { b.onclick = cerrarSheets; });
   var alertaFn = null;
@@ -699,7 +708,7 @@
     $('pAgregar').textContent = 'Agregar un gasto de ' + nom; $('seT').textContent = 'Gasto de ' + nom;
     $('pSaldar').disabled = !yo.length && !ella.length;
     $('pSaldar').textContent = t > 0 ? 'Ya transferí: saldar cuentas' : t < 0 ? 'Ya me transfirió: saldar cuentas' : 'Saldar cuentas';
-    if ($('eCat').options.length < 2) $('eCat').innerHTML = (d.categorias || []).map(function (c) { return '<option' + (c === 'Alimentacion' ? ' selected' : '') + '>' + esc(c) + '</option>'; }).join('');
+    llenarCats($('eCat'), d.categorias || [], '', 'Alimentacion');
   }
   $('segBolsa').addEventListener('click', function (e) {
     var b = e.target.closest('button'); if (!b) return; bolsa = b.dataset.b;
@@ -790,6 +799,50 @@
       return '<div class="cell"><span class="grow">' + esc(p.deuda) + '<span class="sub ' + cls + '">' + esc(est) + '</span>' + (extra && p.estado !== 'pagado' ? '<span class="sub">' + esc(extra) + '</span>' : '') + '</span><b class="' + (p.estado === 'pagado' ? 'verde' : '') + '">' + money(p.pagado) + ' <span class="val" style="font-weight:400">de ' + money(p.plan) + '</span></b></div>';
     }).join('');
   }
+
+  // ---------- Categorías propias: se crean desde cualquier selector de categoría ----------
+  var NUEVA = '__nueva', OPT_NUEVA = '<option value="__nueva">+ Nueva categoría</option>';
+  // Rellena un selector con las categorías y la opción de crear una; conserva lo elegido si sigue existiendo
+  function llenarCats(sel, cats, primero, porDefecto) {
+    var firma = cats.join('|'); if (sel.dataset.firma === firma) return;
+    var antes = sel.dataset.firma ? sel.value : porDefecto;
+    sel.innerHTML = primero + cats.map(function (c) { return '<option>' + esc(c) + '</option>'; }).join('') + OPT_NUEVA;
+    sel.value = cats.indexOf(antes) >= 0 || antes === '' ? antes : (primero ? '' : cats[0]);
+    sel.dataset.firma = firma; sel.dataset.prev = sel.value;
+  }
+  var catCb = null, catVolver = null;
+  function pedirCategoria(volver, cb) {
+    catCb = cb; catVolver = volver;
+    var padres = (data && data.padres) || ['Discrecional'];
+    $('cPadre').innerHTML = padres.map(function (c) { return '<option' + (c === 'Discrecional' ? ' selected' : '') + '>' + esc(c) + '</option>'; }).join('');
+    $('cNom').value = ''; notaCat(); abrirSheet('sheetCat'); setTimeout(function () { $('cNom').focus(); }, 50);
+  }
+  function notaCat() {
+    var p = $('cPadre').value;
+    $('cNota').textContent = 'Lo que gastes en ella cuenta en el presupuesto de ' + p + ' (en Resumen, en el límite diario y en las alertas), así el plan no pierde ningún gasto. Puedes cambiarlo en la hoja Config, columnas H e I.';
+  }
+  $('cPadre').addEventListener('change', notaCat);
+  function cerrarCat() { cerrarSheets(); if (catVolver) abrirSheet(catVolver); catVolver = null; }
+  $('cCancel').onclick = cerrarCat;
+  $('cGo').onclick = function () {
+    var nom = $('cNom').value.replace(/\s+/g, ' ').trim(), padre = $('cPadre').value, cb = catCb;
+    if (nom.length < 2) { toast('Escribe un nombre'); return; }
+    $('cGo').disabled = true;
+    api({ accion: 'categoria', nombre: nom, padre: padre }).then(function (r) {
+      if (r.error) throw new Error(r.error);
+      toast('Categoría ' + r.categoria + ' creada'); cerrarCat();
+      return cargar(true).then(function () { if (cb) cb(r.categoria); });
+    }).catch(function (e) { toast(e.message); }).then(function () { $('cGo').disabled = false; });
+  };
+  // Registrar y gasto de ella: elegir "+ Nueva categoría" abre la hoja y deja elegida la nueva
+  [['rCat', null], ['eCat', 'sheetElla']].forEach(function (x) {
+    var sel = $(x[0]);
+    sel.addEventListener('change', function (e) {
+      if (sel.value !== NUEVA) { sel.dataset.prev = sel.value; return; }
+      e.stopImmediatePropagation(); sel.value = sel.dataset.prev || '';
+      pedirCategoria(x[1], function (cat) { sel.value = cat; sel.dataset.prev = cat; sel.dispatchEvent(new Event('change')); });
+    });
+  });
 
   // ---------- Estados de cuenta: facturado, mínimo y fecha de pago de cada tarjeta ----------
   var MES_C = ['ene', 'feb', 'mar', 'abr', 'may', 'jun', 'jul', 'ago', 'sep', 'oct', 'nov', 'dic'];
@@ -971,7 +1024,7 @@
     if (m.nota) h += '<div class="card"><div class="sem ' + (m.dudoso ? 'ambar' : '') + '" style="margin:0">' + (m.dudoso ? semIcon('rojo') : '') + '<span>' + esc(m.nota) + '</span></div></div>';
     h += '<div class="group"><div class="cell"><span class="grow">Medio</span><span class="val">' + esc(m.medio || '-') + '</span></div>' +
       '<label class="cell"><span>Categoría</span><select id="dCat">' + (cats.indexOf(m.cat) < 0 ? '<option selected>' + esc(m.cat) + '</option>' : '') +
-      cats.map(function (c) { return '<option' + (c === m.cat ? ' selected' : '') + '>' + esc(c) + '</option>'; }).join('') + '</select>' + CHEV + '</label>' +
+      cats.map(function (c) { return '<option' + (c === m.cat ? ' selected' : '') + '>' + esc(c) + '</option>'; }).join('') + OPT_NUEVA + '</select>' + CHEV + '</label>' +
       '<label class="cell"><span>Mes del presupuesto</span><select id="dCiclo">' + opcionesCiclo(m.ciclo) + '</select>' + CHEV + '</label></div>' +
       '<p class="nota">El mes al que se carga en el presupuesto. Cámbialo si pagaste antes o después de tiempo (por ejemplo, el arriendo de enero pagado el 30 de diciembre).</p>';
     var c = m.comp;
@@ -992,10 +1045,14 @@
     $('dCuerpo').innerHTML = h;
 
     $('dCat').onchange = function () {
-      var sel = this; sel.disabled = true;
-      api({ accion: 'categorizar', fila: m.fila, desc: m.desc, categoria: sel.value }).then(function (r) {
-        if (r.error) throw new Error(r.error); toast('Guardado como ' + sel.value); return cargar(true);
-      }).catch(function (err) { sel.disabled = false; toast(err.message); });
+      var sel = this, guardar = function (cat) {
+        sel.disabled = true;
+        return api({ accion: 'categorizar', fila: m.fila, desc: m.desc, categoria: cat }).then(function (r) {
+          if (r.error) throw new Error(r.error); toast('Guardado como ' + cat); return cargar(true);
+        }).catch(function (err) { sel.disabled = false; toast(err.message); });
+      };
+      if (sel.value === NUEVA) { sel.value = m.cat; pedirCategoria(null, guardar); return; }
+      guardar(sel.value);
     };
     $('dCiclo').onchange = function () {
       var sel = this; sel.disabled = true;

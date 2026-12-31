@@ -101,8 +101,14 @@ function config() {
     if (String(b).trim()) { try { reglasPropias.push([new RegExp(a), String(b).trim()]); } catch (e) { Logger.log('Regla inválida en Config: ' + a); } }
   });
   const feriados = h ? h.getRange('F2:F60').getValues().map(r => r[0]).filter(v => v instanceof Date).map(d => fmtD(d)) : [];
+  // Categorías propias (columnas H:I): nombre | categoría del presupuesto en que cuenta
+  const propias = [];
+  (h && h.getMaxColumns() >= 9 ? h.getRange('H2:I60').getValues() : []).forEach(r => {
+    const nom = String(r[0]).trim(), padre = String(r[1]).trim();
+    if (nom && CATEGORIAS.indexOf(nom) < 0 && PADRES.indexOf(padre) >= 0 && !propias.some(x => x.nombre === nom)) propias.push({ nombre: nom, padre });
+  });
   _cfg = {
-    feriados,
+    feriados, propias,
     pareja: String(kv.nombre_pareja || 'Pareja').trim(),
     medios: String(kv.medios || 'Debito, Transferencia, Efectivo, Ingreso').split(',').map(x => x.trim()).filter(Boolean),
     arriendo: [Number(kv.arriendo_min) || Infinity, Number(kv.arriendo_max) || -Infinity],
@@ -471,6 +477,32 @@ function abrirEnMail(id, g, t) {
 // POST {k, accion, ...}    -> agregar | categorizar | saldos   (cuerpo JSON enviado como texto)
 const CATEGORIAS = ['Vivienda','Bodega','Alimentacion','Delivery','Transporte','Farmacia','Salud','Educacion','Deuda','Teléfono',
   'Suscripcion','Pareja','Ajuste familiar','Peluquería','Discrecional','Efectivo','Otro','Ingreso','Ahorro'];
+// Categorías del presupuesto en que puede contar una categoría propia (las de Resumen Mes que son gasto de vida)
+const PADRES = ['Vivienda','Bodega','Alimentacion','Delivery','Transporte','Farmacia','Salud','Teléfono','Suscripcion','Pareja','Peluquería','Discrecional','Otro'];
+// Todas las categorías: las fijas más las propias de la hoja Config
+function categorias() { return CATEGORIAS.concat((config().propias || []).map(x => x.nombre)); }
+// Una categoría propia cuenta en el presupuesto de su categoría madre
+function catBase(c) { const p = (config().propias || []).find(x => x.nombre === c); return p ? p.padre : c; }
+
+// Crea una categoría propia desde la app y la agrega a la lista de la columna Categoría de Movimientos
+function nuevaCategoria(b) {
+  const nom = String(b.nombre || '').replace(/\s+/g, ' ').trim(), padre = String(b.padre || '');
+  if (nom.length < 2 || nom.length > 30) return { error: 'el nombre debe tener entre 2 y 30 letras' };
+  if (/[=+@]/.test(nom.charAt(0))) return { error: 'nombre inválido' };
+  if (PADRES.indexOf(padre) < 0) return { error: 'elige en qué presupuesto cuenta' };
+  if (categorias().concat([SIN_CATEGORIA]).some(c => sinTildes(c).toLowerCase() === sinTildes(nom).toLowerCase())) return { error: 'esa categoría ya existe' };
+  const ss = SpreadsheetApp.openById(SPREADSHEET_ID), h = ss.getSheetByName(HOJA_CONFIG);
+  if (h.getMaxColumns() < 9) h.insertColumnsAfter(h.getMaxColumns(), 9 - h.getMaxColumns());
+  if (!h.getRange('H1').getValue()) h.getRange('H1:I1').setValues([['CATEGORÍAS PROPIAS', 'Cuenta en el presupuesto de']]).setFontWeight('bold');
+  const col = h.getRange('H2:H60').getValues(), i = col.findIndex(r => !String(r[0]).trim());
+  if (i < 0) return { error: 'no caben más categorías propias' };
+  h.getRange(i + 2, 8, 1, 2).setValues([[nom, padre]]);
+  _cfg = null;
+  const mov = ss.getSheetByName(HOJA);
+  mov.getRange(2, 7, Math.max(1, mov.getMaxRows() - 1), 1).setDataValidation(
+    SpreadsheetApp.newDataValidation().requireValueInList([SIN_CATEGORIA].concat(categorias()), true).setAllowInvalid(true).build());
+  return { ok: true, categoria: nom, padre };
+}
 
 function json(o) { return ContentService.createTextOutput(JSON.stringify(o)).setMimeType(ContentService.MimeType.JSON); }
 function claveOk(k) { const c = PropertiesService.getScriptProperties().getProperty('clave_widget'); return !!c && k === c; }
@@ -495,7 +527,7 @@ function resumen() {
   const lk = LockService.getScriptLock();
   if (lk.tryLock(5000)) { try { sincronizarPareja(ss); } catch (e) { Logger.log('Pareja: ' + e); } finally { lk.releaseLock(); } }
   Object.assign(d, resumenCompartidos(ss));
-  d.categorias = CATEGORIAS; d.medios = config().medios;
+  d.categorias = categorias(); d.padres = PADRES; d.cat_padre = {}; config().propias.forEach(x => d.cat_padre[x.nombre] = x.padre); d.medios = config().medios;
   d.url_planilla = urlPlanilla();   // la app lo usa para el botón "Abrir planilla" (no queda en el repo público)
   d.generado = Utilities.formatDate(new Date(), TZ, 'dd/MM HH:mm');
   return d;
@@ -726,6 +758,7 @@ function planVsReal(ss) {
   let primerMov = null;
   if (n > 0) hoja.getRange(2, 1, n, 7).getValues().forEach(r => {
     if (!r[0]) return;
+    r[6] = catBase(r[6]);   // una categoría propia cuenta en su categoría madre
     const f = new Date(r[0]); if (!primerMov || f < primerMov) primerMov = f;
     if (r[6] === 'Deuda' && mesKey(new Date(r[2])) === kC) pagos.push({ desc: String(r[3]), monto: Number(r[4]) || 0, f });
     if (r[6] === 'Ingreso' && mesKey(new Date(r[2])) === kC)   // ingresos extra (el sueldo no se anota aquí): compensan el gasto
@@ -918,7 +951,7 @@ function gastoPareja(b) {
   const monto = Math.round(Number(b.monto)), desc = String(b.desc || '').replace(/[\r\n\t]/g, ' ').trim().slice(0, 100);
   if (!(monto > 0) || monto > 50000000) return { error: 'monto inválido' };
   if (!desc) return { error: 'falta la descripción' };
-  const pct = pctOk(b.pct), cat = CATEGORIAS.indexOf(b.categoria) >= 0 ? b.categoria : 'Alimentacion';
+  const pct = pctOk(b.pct), cat = categorias().indexOf(b.categoria) >= 0 ? b.categoria : 'Alimentacion';
   const f = new Date(), dia = new Date(f.getFullYear(), f.getMonth(), f.getDate());
   hojaComp(SpreadsheetApp.openById(SPREADSHEET_ID)).appendRow(['c-' + Date.now(), dia, config().pareja, desc, monto, pct, Math.round(monto * pct / 100), cat, '', 'Pendiente', '']);
   return { ok: true };
@@ -940,6 +973,7 @@ function doPost(e) {
     if (b.accion === 'categorizar') return json(categorizarFila(b));
     if (b.accion === 'ciclo') return json(cambiarCiclo(b));
     if (b.accion === 'estado') return json(guardarEstado(b));
+    if (b.accion === 'categoria') return json(nuevaCategoria(b));
     if (b.accion === 'saldos') return json(guardarSaldos(b));
     if (b.accion === 'compartir') return json(compartirMov(b));
     if (b.accion === 'descompartir') return json(descompartir(b));
@@ -958,7 +992,7 @@ function agregarManual(b) {
   const f = new Date();
   const x = { f: new Date(f.getFullYear(), f.getMonth(), f.getDate()), hora: '', desc, monto,
     medio: medio === 'Ingreso' ? 'Transferencia recibida' : medio, tipo: medio === 'Ingreso' ? 'Ingreso' : 'Compra' };
-  let cat = CATEGORIAS.indexOf(b.categoria) >= 0 ? b.categoria : categorizar(x);
+  let cat = categorias().indexOf(b.categoria) >= 0 ? b.categoria : categorizar(x);
   if (medio === 'Efectivo' && cat === SIN_CATEGORIA) cat = 'Discrecional';
   const ciclo = cicloDe(x.f);
   const hm = Utilities.formatDate(f, TZ, 'HH:mm').split(':');
@@ -979,7 +1013,7 @@ function agregarManual(b) {
 // Al revisarlo se limpia la nota de "revisar". Si deja de ser Pareja, sale de la bolsa compartida.
 function categorizarFila(b) {
   const fila = Number(b.fila), cat = String(b.categoria || '');
-  if (CATEGORIAS.indexOf(cat) < 0) return { error: 'categoría inválida' };
+  if (categorias().indexOf(cat) < 0) return { error: 'categoría inválida' };
   const ss = SpreadsheetApp.openById(SPREADSHEET_ID), hoja = ss.getSheetByName(HOJA);
   if (!(fila >= 2 && fila <= hoja.getLastRow())) return { error: 'fila inválida' };
   const r = hoja.getRange(fila, 1, 1, 10).getValues()[0];
@@ -1058,7 +1092,7 @@ function vigilar(filas) {
     avisos.push(['Te pasaste del límite de hoy: compensa ' + plata(c.compensar_hoy), 'Te pasaste del límite de hoy: llevas ' + plata(c.gastado_hoy) + ' de ' + plata(c.limite_hoy) +
       '. Para compensar hoy tienes que poner o generar ' + plata(c.compensar_hoy) + ' (anótalo en la app como Ingreso). Si no, se descuenta de los días que quedan y mañana podrás gastar ' + plata(c.limite_manana) + '.']);
   c.cats_excedidas.forEach(x => {
-    if (compras.some(f => f[6] === x.cat) && una('al_cat_' + ciclo + '_' + x.cat))
+    if (compras.some(f => catBase(f[6]) === x.cat) && una('al_cat_' + ciclo + '_' + x.cat))
       avisos.push([x.cat + ' pasó su presupuesto', x.cat + ' pasó su presupuesto del mes: ' + plata(x.gastado) + ' de ' + plata(x.plan) + ' (' + plata(x.exceso) + ' de más).']);
   });
   const tarjeta = compras.filter(f => /^(Visa|CMR)/i.test(String(f[5])));
@@ -1099,6 +1133,7 @@ function resumenSemanal() {
   let semana = 0;
   const hoja = ss.getSheetByName(HOJA), n = hoja.getLastRow() - 1;
   if (n > 0) hoja.getRange(2, 1, n, 7).getValues().forEach(r => {
+    r[6] = catBase(r[6]);
     if (!r[0] || new Date(r[0]) < desde || NO_VIDA.indexOf(r[6]) >= 0) return;
     const v = (r[6] === 'Ajuste familiar' && r[5] === 'Transferencia recibida' ? -1 : 1) * (Number(r[4]) || 0);
     semana += v; porCat[r[6]] = (porCat[r[6]] || 0) + v;
