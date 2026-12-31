@@ -489,6 +489,57 @@ function agregarPropias(cal) {
   return cal;
 }
 
+// Categorías propias para la app, con su fila en Config y si el presupuesto viene de una fórmula
+function propiasParaApp() {
+  const h = SpreadsheetApp.openById(SPREADSHEET_ID).getSheetByName(HOJA_CONFIG);
+  if (!h || h.getMaxColumns() < 10) return [];
+  const r = h.getRange('H2:J60'), v = r.getValues(), f = r.getFormulas(), out = [];
+  v.forEach((x, i) => { const nom = String(x[0]).trim(); if (nom && CATEGORIAS.indexOf(nom) < 0)
+    out.push({ nombre: nom, plan: Math.round(Number(x[1]) || 0), tipo: /cuota|deuda/i.test(String(x[2])) ? 'cuota' : 'gasto', formula: !!f[i][1] }); });
+  return out;
+}
+
+// Edita una categoría propia: nombre, presupuesto y tipo. Si cambia el nombre, se renombra en todos los
+// movimientos, en las reglas de categoría de Config y en las bolsas compartidas.
+function editarCategoria(b) {
+  const viejo = String(b.nombre || '').trim(), nuevo = String(b.nuevo || viejo).replace(/\s+/g, ' ').trim();
+  const ss = SpreadsheetApp.openById(SPREADSHEET_ID), h = ss.getSheetByName(HOJA_CONFIG);
+  if (!h || h.getMaxColumns() < 10) return { error: 'no hay categorías propias' };
+  const filas = h.getRange('H2:H60').getValues(), i = filas.findIndex(r => String(r[0]).trim() === viejo);
+  if (!viejo || CATEGORIAS.indexOf(viejo) >= 0 || i < 0) return { error: 'solo se pueden editar las categorías propias' };
+  if (nuevo.length < 2 || nuevo.length > 30) return { error: 'el nombre debe tener entre 2 y 30 letras' };
+  if (/[=+@-]/.test(nuevo.charAt(0))) return { error: 'nombre inválido' };
+  if (nuevo !== viejo && categorias().concat([SIN_CATEGORIA]).some(c => c !== viejo && sinTildes(c).toLowerCase() === sinTildes(nuevo).toLowerCase()))
+    return { error: 'esa categoría ya existe' };
+  const fila = i + 2;
+  if (b.plan !== undefined && b.plan !== null && b.plan !== '') {
+    const plan = Math.round(Number(b.plan));
+    if (!(plan >= 0) || plan > 5000000) return { error: 'presupuesto inválido' };
+    h.getRange(fila, 9).setValue(plan);
+  }
+  if (b.tipo) h.getRange(fila, 10).setValue(b.tipo === 'cuota' ? 'Cuota o deuda' : 'Gasto del mes');
+  let movidos = 0;
+  if (nuevo !== viejo) {
+    const lock = LockService.getScriptLock(); lock.waitLock(20000);
+    try {
+      h.getRange(fila, 8).setValue(nuevo);
+      // Movimientos: columna G, solo las celdas que tenían el nombre viejo
+      const mov = ss.getSheetByName(HOJA), n = mov.getLastRow() - 1;
+      if (n > 0) mov.getRange(2, 7, n, 1).getValues().forEach((r, k) => { if (r[0] === viejo) { mov.getRange(k + 2, 7).setValue(nuevo); movidos++; } });
+      // Reglas de categoría de Config (columna B bajo "Patrón")
+      h.getRange('B1:B100').getValues().forEach((r, k) => { if (String(r[0]).trim() === viejo) h.getRange(k + 1, 2).setValue(nuevo); });
+      // Bolsas compartidas (columna H)
+      const comp = ss.getSheetByName(HOJA_COMP);
+      if (comp && comp.getLastRow() > 1) comp.getRange(2, 8, comp.getLastRow() - 1, 1).getValues().forEach((r, k) => { if (r[0] === viejo) comp.getRange(k + 2, 8).setValue(nuevo); });
+    } finally { lock.releaseLock(); }
+  }
+  _cfg = null;
+  const mv = ss.getSheetByName(HOJA);
+  mv.getRange(2, 7, Math.max(1, mv.getMaxRows() - 1), 1).setDataValidation(
+    SpreadsheetApp.newDataValidation().requireValueInList([SIN_CATEGORIA].concat(categorias()), true).setAllowInvalid(true).build());
+  return { ok: true, categoria: nuevo, movidos };
+}
+
 // Crea una categoría propia desde la app, con su presupuesto mensual y su tipo
 function nuevaCategoria(b) {
   const nom = String(b.nombre || '').replace(/\s+/g, ' ').trim(), plan = Math.round(Number(b.plan) || 0), tipo = b.tipo === 'cuota' ? 'Cuota o deuda' : 'Gasto del mes';
@@ -533,6 +584,7 @@ function resumen() {
   if (lk.tryLock(5000)) { try { sincronizarPareja(ss); } catch (e) { Logger.log('Pareja: ' + e); } finally { lk.releaseLock(); } }
   Object.assign(d, resumenCompartidos(ss));
   d.categorias = categorias(); d.medios = config().medios;
+  d.propias = propiasParaApp();
   d.url_planilla = urlPlanilla();   // la app lo usa para el botón "Abrir planilla" (no queda en el repo público)
   d.generado = Utilities.formatDate(new Date(), TZ, 'dd/MM HH:mm');
   return d;
@@ -983,6 +1035,7 @@ function doPost(e) {
     if (b.accion === 'ciclo') return json(cambiarCiclo(b));
     if (b.accion === 'estado') return json(guardarEstado(b));
     if (b.accion === 'categoria') return json(nuevaCategoria(b));
+    if (b.accion === 'editarCategoria') return json(editarCategoria(b));
     if (b.accion === 'saldos') return json(guardarSaldos(b));
     if (b.accion === 'compartir') return json(compartirMov(b));
     if (b.accion === 'descompartir') return json(descompartir(b));

@@ -327,7 +327,10 @@
     <button class="main" id="bGo">Guardar saldos del banco</button>
     <h2>Estados de cuenta</h2>
     <div class="group" id="estados"></div>
-    <p class="nota">Anota lo que dice cada estado de cuenta cuando llegue: monto facturado, pago mínimo y fecha de pago. Así el plan nunca te pide menos que el mínimo y los avisos usan la fecha real.</p>
+    <p class="nota" id="estNota">Anota lo que dice cada estado de cuenta cuando llegue: monto facturado, pago mínimo y fecha de pago. Así el plan nunca te pide menos que el mínimo y los avisos usan la fecha real.</p>
+    <h2>Categorías propias</h2>
+    <div class="group" id="propias"></div>
+    <p class="nota">Toca una para cambiar su nombre, presupuesto o tipo. Si cambias el nombre, se actualizan todos los movimientos que la tienen.</p>
     <div class="group" style="margin-top:24px">
       <a class="cell hidden" id="linkPlanilla" target="_blank" rel="noopener"><span class="grow" style="color:var(--accent)">Abrir la planilla</span><svg class="ico-inline" viewBox="0 0 24 24" fill="none" stroke="var(--accent)" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 4h6v6M20 4l-9 9M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5"/></svg></a>
       <button class="cell" id="logout"><span class="grow rojo">Desconectar este teléfono</span></button>
@@ -407,7 +410,7 @@
 
   // Auto-actualización: el ícono de la pantalla de inicio guarda su propia copia de la página.
   // Al abrir, compara esta versión con la publicada en GitHub y, si cambió, recarga sin caché.
-  var VERSION = '2026-12-31.3';
+  var VERSION = '2026-12-31.4';
   function revisarVersion() {
     fetch('index.html?nocache=' + Date.now(), { cache: 'no-store' }).then(function (r) { return r.text(); }).then(function (t) {
       var m = t.match(/var VERSION = '([^']+)'/);
@@ -478,6 +481,7 @@
     controlHoy(d.control);
     pagosDelPlan(d.pagos_plan);
     estadosCuenta(d);
+    listaPropias(d);
     pareja(d);
     if (/^https:\/\/docs\.google\.com\/spreadsheets\//.test(d.url_planilla || '')) {
       $('abrirPlanilla').href = d.url_planilla; $('abrirPlanilla').classList.remove('hidden');
@@ -812,15 +816,29 @@
     sel.dataset.firma = firma; sel.dataset.prev = sel.value;
   }
   var catCb = null, catVolver = null;
-  function pedirCategoria(volver, cb) {
-    catCb = cb; catVolver = volver;
-    $('cNom').value = ''; $('cPlan').value = ''; tipoCat('gasto'); abrirSheet('sheetCat'); setTimeout(function () { $('cNom').focus(); }, 50);
+  var catEdit = null;
+  function pedirCategoria(volver, cb, edit) {
+    catCb = cb; catVolver = volver; catEdit = edit || null;
+    $('ctT').textContent = edit ? 'Editar categoría' : 'Nueva categoría'; $('cGo').textContent = edit ? 'Guardar' : 'Crear';
+    $('cNom').value = edit ? edit.nombre : ''; $('cPlan').value = edit ? money(edit.plan) : '';
+    tipoCat(edit ? edit.tipo : 'gasto'); abrirSheet('sheetCat'); if (!edit) setTimeout(function () { $('cNom').focus(); }, 50);
   }
+  function listaPropias(d) {
+    var ps = d.propias || [];
+    $('propias').innerHTML = ps.map(function (x, i) {
+      return '<button class="cell" data-prop="' + i + '"><span class="grow">' + esc(x.nombre) + '<span class="sub">' + (x.tipo === 'cuota' ? 'Cuota o deuda' : 'Gasto del mes') + ', ' + money(x.plan) + ' al mes' + (x.formula ? ' (fórmula)' : '') + '</span></span>' + CHEV + '</button>';
+    }).join('') + '<button class="cell" id="propNueva"><span class="grow" style="color:var(--accent)">Nueva categoría</span></button>';
+  }
+  $('propias').addEventListener('click', function (e) {
+    if (e.target.closest('#propNueva')) { pedirCategoria(null, null); return; }
+    var b = e.target.closest('[data-prop]'); if (!b || !data) return;
+    pedirCategoria(null, null, data.propias[Number(b.dataset.prop)]);
+  });
   function tipoCat(t) {
     [].forEach.call($('cTipo').children, function (b) { b.classList.toggle('on', b.dataset.t === t); });
-    $('cNota').textContent = t === 'cuota'
+    $('cNota').textContent = (catEdit && catEdit.formula ? 'Este presupuesto lo calcula una fórmula de la planilla: si lo cambias aquí queda fijo. ' : '') + (catEdit ? 'Al cambiar el nombre se actualizan todos sus movimientos. ' : '') + (t === 'cuota'
       ? 'Una cuota o pago de deuda (como el CAE): se espera una vez al mes y no cuenta en tu límite diario. Pon el monto real de la cuota.'
-      : 'Un gasto del día a día con su propio presupuesto. Ese presupuesto sale de Discrecional, para que el plan siga igual, y cuenta en tu límite diario y en las alertas.';
+      : 'Un gasto del día a día con su propio presupuesto. Ese presupuesto sale de Discrecional, para que el plan siga igual, y cuenta en tu límite diario y en las alertas.');
   }
   $('cTipo').addEventListener('click', function (e) { var b = e.target.closest('[data-t]'); if (b) tipoCat(b.dataset.t); });
   function cerrarCat() { cerrarSheets(); if (catVolver) abrirSheet(catVolver); catVolver = null; }
@@ -830,9 +848,13 @@
     var tipo = $('cTipo').querySelector('.on').dataset.t;
     if (nom.length < 2) { toast('Escribe un nombre'); return; }
     $('cGo').disabled = true;
-    api({ accion: 'categoria', nombre: nom, plan: plan || 0, tipo: tipo }).then(function (r) {
+    var ed = catEdit, body = ed
+      ? { accion: 'editarCategoria', nombre: ed.nombre, nuevo: nom, tipo: tipo, plan: plan === ed.plan ? '' : (plan || 0) }
+      : { accion: 'categoria', nombre: nom, plan: plan || 0, tipo: tipo };
+    api(body).then(function (r) {
       if (r.error) throw new Error(r.error);
-      toast('Categoría ' + r.categoria + ' creada'); cerrarCat();
+      toast(ed ? (r.movidos ? 'Guardado: ' + r.movidos + (r.movidos === 1 ? ' movimiento actualizado' : ' movimientos actualizados') : 'Categoría guardada') : 'Categoría ' + r.categoria + ' creada');
+      cerrarCat(); catEdit = null;
       return cargar(true).then(function () { if (cb) cb(r.categoria); });
     }).catch(function (e) { toast(e.message); }).then(function () { $('cGo').disabled = false; });
   };

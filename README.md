@@ -67,6 +67,7 @@ Vivienda, Bodega, Alimentacion, Delivery, Transporte, Farmacia, Salud, Educacion
 - **Categorías propias**: desde cualquier selector de categoría de la app (Registrar, detalle del movimiento, gasto de la pareja) la opción "+ Nueva categoría" pide nombre, presupuesto mensual y tipo. Se guardan en la hoja Config, columnas H (nombre), I (presupuesto, puede ser fórmula) y J (tipo), y se agregan a la lista de la columna Categoría de Movimientos (API `categoria`: nombre, plan, tipo `gasto` o `cuota`). Cada una aparece como una categoría más en "Dónde te desvías" con su gasto y su presupuesto, y suma en el TOTAL de Resumen Mes.
   - **Gasto del mes**: se reparte parejo en el ciclo, cuenta en el límite diario y en las alertas. Su presupuesto **sale de Discrecional** (Resumen Mes C21 descuenta la suma), para que el plan no cambie.
   - **Cuota o deuda**: se espera el día 1 del ciclo y no es gasto de vida (como Educacion y Deuda): no cuenta en el límite diario.
+  - **Editar**: en Saldos, sección Categorías propias, cada una se puede editar (nombre, presupuesto y tipo; API `editarCategoria`: nombre, nuevo, plan opcional, tipo). Si cambia el nombre, se renombra en todos los movimientos (columna G), en las reglas de categoría de Config y en las bolsas compartidas. Si el presupuesto no se toca, una fórmula en Config se conserva. Las categorías fijas no se editan porque alimentan las fórmulas de la planilla.
 
 ### Cuentas compartidas con la pareja
 
