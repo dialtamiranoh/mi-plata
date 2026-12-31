@@ -100,7 +100,9 @@ function config() {
     if (!enReglas) { kv[a] = b; return; }
     if (String(b).trim()) { try { reglasPropias.push([new RegExp(a), String(b).trim()]); } catch (e) { Logger.log('Regla inválida en Config: ' + a); } }
   });
+  const feriados = h ? h.getRange('F2:F60').getValues().map(r => r[0]).filter(v => v instanceof Date).map(d => fmtD(d)) : [];
   _cfg = {
+    feriados,
     pareja: String(kv.nombre_pareja || 'Pareja').trim(),
     medios: String(kv.medios || 'Debito, Transferencia, Efectivo, Ingreso').split(',').map(x => x.trim()).filter(Boolean),
     arriendo: [Number(kv.arriendo_min) || Infinity, Number(kv.arriendo_max) || -Infinity],
@@ -385,8 +387,7 @@ function idDeCelda(formula, valor) {
 
 function armarFila(x, id) {
   const cat = categorizar(x);
-  const sig = new Date(x.f.getTime() + 86400000);
-  const ciclo = new Date(sig.getFullYear(), sig.getMonth(), 1);   // el sueldo entra el último día del mes
+  const ciclo = cicloDe(x.f);   // el ciclo empieza el día que llega el sueldo
   return [x.f, x.hora, ciclo, x.desc, x.monto, x.medio, cat, nota(x, cat), linkCorreo(id, x.hilo, x.msgId), id];
 }
 
@@ -585,7 +586,7 @@ function curvaDelGasto(cal, realDia, realCat, N, hoy, varReal, varProy) {
 // Presupuesto: el del mes (Calendario) cada mes. Real: meses cerrados + lo que va del actual.
 // Si sigues así: el mes actual a su cierre proyectado y los siguientes al gasto de vida proyectado.
 function curvaGastoPorMes(g, realMes, primerMov, kC, kPlanFin, vidaReal) {
-  const inicioCiclo = k => new Date(Math.floor(k / 12), k % 12, 0);   // el día del sueldo (último del mes anterior)
+  const inicioCiclo = k => diaSueldo(Math.floor(k / 12), k % 12 - 1);   // el día del sueldo del mes anterior
   let k0 = kC;
   if (primerMov) for (let k = kC - 1; k >= kC - 24; k--) { if (primerMov <= new Date(inicioCiclo(k).getTime() + 2 * 86400000)) k0 = k; else break; }
   const kFin = Math.max(kPlanFin, kC + 1), labels = ['inicio'], plan = [0], real = [0], proy = [null];
@@ -663,7 +664,8 @@ function planVsReal(ss) {
   const kPlanFin = (planPath.find(x => x.deuda <= 0) || planPath[planPath.length - 1]).k;
 
   // Gasto de vida real de este ciclo, llevado a mes completo (los fijos tal cual, lo variable al ritmo actual)
-  const inicio = new Date(ciclo.getFullYear(), ciclo.getMonth(), 0), N = new Date(ciclo.getFullYear(), ciclo.getMonth() + 1, 0).getDate();
+  // El ciclo va desde el día del sueldo del mes anterior hasta el día antes del próximo sueldo
+  const inicio = diaSueldo(ciclo.getFullYear(), ciclo.getMonth() - 1), N = Math.round((diaSueldo(ciclo.getFullYear(), ciclo.getMonth()) - inicio) / 86400000);
   const hoy = Math.min(N, Math.max(1, Math.floor((new Date() - inicio) / 86400000) + 1));
   const cal = {}; ss.getSheetByName('Calendario').getRange('A2:C18').getValues().forEach(r => { if (r[0]) cal[r[0]] = { dia: Number(r[1]) || 0, plan: Number(r[2]) || 0 }; });
   let fijoReal = 0, varReal = 0, fijoPlan = 0, varPlan = 0;
@@ -721,7 +723,7 @@ function planVsReal(ss) {
   // Vista por día: el ciclo actual; el plan baja en línea recta del inicio al fin del mes
   const pIni = pM[kC], pFin = pM[kC + 1] != null && kC + 1 <= kPlanFin ? pM[kC] : pM[kC];
   const diaReal = Array(N).fill(null);
-  historial.forEach(x => { if (mesKey(new Date(x.f.getTime() + 86400000)) !== kC) return; const i = Math.floor((x.f - inicio) / 86400000); if (i >= 0 && i < N) diaReal[i] = x.deuda; });
+  historial.forEach(x => { if (mesKey(cicloDe(x.f)) !== kC) return; const i = Math.floor((x.f - inicio) / 86400000); if (i >= 0 && i < N) diaReal[i] = x.deuda; });
 
   const atraso = kProyFin == null ? null : kProyFin - kPlanFin;
   return {
@@ -904,10 +906,10 @@ function agregarManual(b) {
   if (!desc) return { error: 'falta la descripción' };
   const f = new Date();
   const x = { f: new Date(f.getFullYear(), f.getMonth(), f.getDate()), hora: '', desc, monto,
-    medio: medio === 'Ingreso' ? 'Transferencia' : medio, tipo: medio === 'Ingreso' ? 'Ingreso' : 'Compra' };
+    medio: medio === 'Ingreso' ? 'Transferencia recibida' : medio, tipo: medio === 'Ingreso' ? 'Ingreso' : 'Compra' };
   let cat = CATEGORIAS.indexOf(b.categoria) >= 0 ? b.categoria : categorizar(x);
   if (medio === 'Efectivo' && cat === SIN_CATEGORIA) cat = 'Discrecional';
-  const sig = new Date(x.f.getTime() + 86400000), ciclo = new Date(sig.getFullYear(), sig.getMonth(), 1);
+  const ciclo = cicloDe(x.f);
   const hm = Utilities.formatDate(f, TZ, 'HH:mm').split(':');
   const fila = [x.f, (Number(hm[0]) * 60 + Number(hm[1])) / 1440, ciclo, desc, monto, x.medio, cat, 'Manual (app)', '', 'manual-' + f.getTime()];
   try { adelantarFijos([fila]); } catch (e) { Logger.log('Adelantar: ' + e); }
@@ -1102,7 +1104,7 @@ function adelantarFijos(filas) {
   const anotar = (key, v) => { suma[key] = (suma[key] || 0) + v; (montos[key] = montos[key] || []).push(v); };
   if (n > 0) hoja.getRange(2, 3, n, 5).getValues().forEach(r => { if (r[0] && cal[r[4]]) anotar(k(r[0], r[4]), Number(r[2]) || 0); });
   candidatas.forEach(f => {
-    const c = new Date(f[2]), fin = new Date(c.getFullYear(), c.getMonth() + 1, 0);   // último día del mes del ciclo (llega el sueldo)
+    const c = new Date(f[2]), fin = diaSueldo(c.getFullYear(), c.getMonth());   // día del sueldo que cierra el ciclo
     const diasAlFin = Math.round((fin - new Date(f[0])) / 86400000);
     const key = k(c, f[6]), v = Number(f[4]);
     const repetido = (montos[key] || []).some(x => Math.abs(x - v) <= v * 0.15);   // ya hay un pago parecido este ciclo (el arriendo de este mes)
@@ -1126,7 +1128,23 @@ function cambiarCiclo(b) {
   if (Math.abs((nuevo.getFullYear() * 12 + nuevo.getMonth()) - (actual.getFullYear() * 12 + actual.getMonth())) > 2) return { error: 'solo se puede mover hasta dos meses' };
   hoja.getRange(fila, 3).setValue(nuevo);
   const nota = String(r[7] || '').replace(/^Pago (adelantado|atrasado) de [a-z]+\.? ?/i, '');
-  const natural = new Date(new Date(r[0]).getTime() + 86400000), kN = natural.getFullYear() * 12 + natural.getMonth(), kX = nuevo.getFullYear() * 12 + nuevo.getMonth();
+  const natural = cicloDe(new Date(r[0])), kN = natural.getFullYear() * 12 + natural.getMonth(), kX = nuevo.getFullYear() * 12 + nuevo.getMonth();
   hoja.getRange(fila, 8).setValue(kX === kN ? nota : 'Pago ' + (kX > kN ? 'adelantado' : 'atrasado') + ' de ' + MESES_L[nuevo.getMonth()] + (nota ? '. ' + nota : ''));
   return { ok: true };
+}
+
+
+// ================= DÍA DEL SUELDO Y CICLO =================
+// El sueldo llega el último día hábil del mes (sin sábados, domingos ni los feriados bancarios de la hoja Config,
+// columna F; el 31 de diciembre los bancos no abren). El ciclo de un movimiento es el mes siguiente si ocurre
+// desde el día del sueldo en adelante.
+function diaSueldo(y, m) {
+  const fer = (config().feriados || []);
+  const d = new Date(y, m + 1, 0);
+  while (d.getDay() === 0 || d.getDay() === 6 || fer.indexOf(fmtD(d)) >= 0) d.setDate(d.getDate() - 1);
+  return d;
+}
+function cicloDe(fecha) {
+  const f = new Date(fecha), dia = new Date(f.getFullYear(), f.getMonth(), f.getDate());
+  return dia >= diaSueldo(f.getFullYear(), f.getMonth()) ? new Date(f.getFullYear(), f.getMonth() + 1, 1) : new Date(f.getFullYear(), f.getMonth(), 1);
 }

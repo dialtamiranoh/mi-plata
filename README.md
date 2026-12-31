@@ -29,7 +29,7 @@ App web personal para salir de deudas sin generar deuda nueva, sabiendo en todo 
 
 **Automáticos (correo, cada 1 minuto)**: compras con débito y tarjeta de crédito, giros, transferencias hechas y recibidas, pagos de línea y tarjetas, cuotas de créditos, pagos de comercios, compras con CMR en falabella.com y Mercado Pago. Cada movimiento guarda el ID del correo para no duplicar.
 
-**Se registran en la app**: sueldo, compras con CMR en tienda física, efectivo. Las compras en dólares llegan sin monto en pesos.
+**Se registran en la app**: sueldo (como Ingreso; entra a la cuenta como transferencia recibida), compras con CMR en tienda física, efectivo. Las compras en dólares llegan sin monto en pesos.
 
 **Saldos del banco** (pestaña Saldos): cuenta corriente, línea usada, tarjeta nacional e internacional (US$), CMR. Se anotan después de pagar una tarjeta o cuando llega el sueldo.
 
@@ -39,7 +39,7 @@ App web personal para salir de deudas sin generar deuda nueva, sabiendo en todo 
 - **Crédito disponible** (línea + cupos) es plata prestada: se muestra aparte, nunca como saldo.
 - **Por pagar por producto** = lo anotado + compras con ese medio − pagos a ese producto.
 - **Semáforo**: rojo si hay deuda nueva o la plata propia es ≤ 0; ámbar si el gasto va más rápido que el ritmo del mes (5% de tolerancia); verde si va dentro del plan.
-- **Ciclo** = mes del sueldo: un movimiento pertenece al ciclo del mes de (fecha + 1 día).
+- **Ciclo** = mes del sueldo. El sueldo llega el último día hábil del mes, sin contar sábados, domingos ni los feriados bancarios de la hoja Config (columna F; el 31 de diciembre no abren los bancos). Un movimiento desde el día del sueldo en adelante pertenece al ciclo del mes siguiente. El ciclo dura desde un día de sueldo hasta el día antes del próximo.
 - **Pagos adelantados**: un gasto fijo pagado en los últimos 5 días del ciclo, cuando ese mes ya tiene un pago parecido, pasa solo al mes siguiente. El mes de cualquier movimiento se puede cambiar a mano en su detalle.
 
 ### Control diario y seguimiento
