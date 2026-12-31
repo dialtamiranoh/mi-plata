@@ -373,8 +373,9 @@
   <div class="sheetbar"><button class="x" id="cCancel">Cancelar</button><span class="ttl" id="ctT">Nueva categoría</span><button class="ok" id="cGo">Crear</button></div>
   <div class="group">
     <label class="cell"><span>Nombre</span><input id="cNom" maxlength="30" placeholder="Mascotas, regalos, gimnasio" autocomplete="off"></label>
-    <label class="cell"><span>Cuenta en</span><select id="cPadre"></select><svg class="chev" viewBox="0 0 8 14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M1 1l6 6-6 6"/></svg></label>
+    <label class="cell"><span>Presupuesto al mes</span><input id="cPlan" inputmode="numeric" placeholder="$0"></label>
   </div>
+  <div class="seg" id="cTipo"><button class="on" data-t="gasto">Gasto del mes</button><button data-t="cuota">Cuota o deuda</button></div>
   <p class="nota" id="cNota"></p>
 </div>
 <div class="dim top hidden" id="dimA"></div>
@@ -406,7 +407,7 @@
 
   // Auto-actualización: el ícono de la pantalla de inicio guarda su propia copia de la página.
   // Al abrir, compara esta versión con la publicada en GitHub y, si cambió, recarga sin caché.
-  var VERSION = '2026-12-31.2';
+  var VERSION = '2026-12-31.3';
   function revisarVersion() {
     fetch('index.html?nocache=' + Date.now(), { cache: 'no-store' }).then(function (r) { return r.text(); }).then(function (t) {
       var m = t.match(/var VERSION = '([^']+)'/);
@@ -432,7 +433,7 @@
   var esc = function (s) { return String(s).replace(/[&<>"']/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]; }); };
 
   // Formato de monto mientras se escribe
-  ['simIn', 'rMonto', 'eMonto', 'scMonto', 'bCuenta', 'bLinea', 'bVisa', 'bCmr', 'stMin', 'stFac'].forEach(function (id) {
+  ['simIn', 'rMonto', 'eMonto', 'scMonto', 'bCuenta', 'bLinea', 'bVisa', 'bCmr', 'stMin', 'stFac', 'cPlan'].forEach(function (id) {
     $(id).addEventListener('input', function (e) { if (id === 'stFac' && estSel === 'Visa USD') return; var n = num(e.target.value); e.target.value = n ? money(n) : ''; if (id === 'simIn') sim(); });
   });
 
@@ -813,22 +814,23 @@
   var catCb = null, catVolver = null;
   function pedirCategoria(volver, cb) {
     catCb = cb; catVolver = volver;
-    var padres = (data && data.padres) || ['Discrecional'];
-    $('cPadre').innerHTML = padres.map(function (c) { return '<option' + (c === 'Discrecional' ? ' selected' : '') + '>' + esc(c) + '</option>'; }).join('');
-    $('cNom').value = ''; notaCat(); abrirSheet('sheetCat'); setTimeout(function () { $('cNom').focus(); }, 50);
+    $('cNom').value = ''; $('cPlan').value = ''; tipoCat('gasto'); abrirSheet('sheetCat'); setTimeout(function () { $('cNom').focus(); }, 50);
   }
-  function notaCat() {
-    var p = $('cPadre').value;
-    $('cNota').textContent = 'Lo que gastes en ella cuenta en el presupuesto de ' + p + ' (en Resumen, en el límite diario y en las alertas), así el plan no pierde ningún gasto. Puedes cambiarlo en la hoja Config, columnas H e I.';
+  function tipoCat(t) {
+    [].forEach.call($('cTipo').children, function (b) { b.classList.toggle('on', b.dataset.t === t); });
+    $('cNota').textContent = t === 'cuota'
+      ? 'Una cuota o pago de deuda (como el CAE): se espera una vez al mes y no cuenta en tu límite diario. Pon el monto real de la cuota.'
+      : 'Un gasto del día a día con su propio presupuesto. Ese presupuesto sale de Discrecional, para que el plan siga igual, y cuenta en tu límite diario y en las alertas.';
   }
-  $('cPadre').addEventListener('change', notaCat);
+  $('cTipo').addEventListener('click', function (e) { var b = e.target.closest('[data-t]'); if (b) tipoCat(b.dataset.t); });
   function cerrarCat() { cerrarSheets(); if (catVolver) abrirSheet(catVolver); catVolver = null; }
   $('cCancel').onclick = cerrarCat;
   $('cGo').onclick = function () {
-    var nom = $('cNom').value.replace(/\s+/g, ' ').trim(), padre = $('cPadre').value, cb = catCb;
+    var nom = $('cNom').value.replace(/\s+/g, ' ').trim(), plan = num($('cPlan').value), cb = catCb;
+    var tipo = $('cTipo').querySelector('.on').dataset.t;
     if (nom.length < 2) { toast('Escribe un nombre'); return; }
     $('cGo').disabled = true;
-    api({ accion: 'categoria', nombre: nom, padre: padre }).then(function (r) {
+    api({ accion: 'categoria', nombre: nom, plan: plan || 0, tipo: tipo }).then(function (r) {
       if (r.error) throw new Error(r.error);
       toast('Categoría ' + r.categoria + ' creada'); cerrarCat();
       return cargar(true).then(function () { if (cb) cb(r.categoria); });

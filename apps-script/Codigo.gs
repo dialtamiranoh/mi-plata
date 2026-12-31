@@ -101,11 +101,12 @@ function config() {
     if (String(b).trim()) { try { reglasPropias.push([new RegExp(a), String(b).trim()]); } catch (e) { Logger.log('Regla inválida en Config: ' + a); } }
   });
   const feriados = h ? h.getRange('F2:F60').getValues().map(r => r[0]).filter(v => v instanceof Date).map(d => fmtD(d)) : [];
-  // Categorías propias (columnas H:I): nombre | categoría del presupuesto en que cuenta
+  // Categorías propias (columnas H:J): nombre | presupuesto mensual | tipo (Gasto del mes o Cuota o deuda)
   const propias = [];
-  (h && h.getMaxColumns() >= 9 ? h.getRange('H2:I60').getValues() : []).forEach(r => {
-    const nom = String(r[0]).trim(), padre = String(r[1]).trim();
-    if (nom && CATEGORIAS.indexOf(nom) < 0 && PADRES.indexOf(padre) >= 0 && !propias.some(x => x.nombre === nom)) propias.push({ nombre: nom, padre });
+  (h && h.getMaxColumns() >= 10 ? h.getRange('H2:J60').getValues() : []).forEach(r => {
+    const nom = String(r[0]).trim();
+    if (nom && CATEGORIAS.indexOf(nom) < 0 && !propias.some(x => x.nombre === nom))
+      propias.push({ nombre: nom, plan: Math.max(0, Number(r[1]) || 0), tipo: /cuota|deuda/i.test(String(r[2])) ? 'cuota' : 'gasto' });
   });
   _cfg = {
     feriados, propias,
@@ -477,31 +478,35 @@ function abrirEnMail(id, g, t) {
 // POST {k, accion, ...}    -> agregar | categorizar | saldos   (cuerpo JSON enviado como texto)
 const CATEGORIAS = ['Vivienda','Bodega','Alimentacion','Delivery','Transporte','Farmacia','Salud','Educacion','Deuda','Teléfono',
   'Suscripcion','Pareja','Ajuste familiar','Peluquería','Discrecional','Efectivo','Otro','Ingreso','Ahorro'];
-// Categorías del presupuesto en que puede contar una categoría propia (las de Resumen Mes que son gasto de vida)
-const PADRES = ['Vivienda','Bodega','Alimentacion','Delivery','Transporte','Farmacia','Salud','Teléfono','Suscripcion','Pareja','Peluquería','Discrecional','Otro'];
 // Todas las categorías: las fijas más las propias de la hoja Config
 function categorias() { return CATEGORIAS.concat((config().propias || []).map(x => x.nombre)); }
-// Una categoría propia cuenta en el presupuesto de su categoría madre
-function catBase(c) { const p = (config().propias || []).find(x => x.nombre === c); return p ? p.padre : c; }
+// Cuotas y pagos a deudas no son gasto de vida (tampoco las categorías propias de tipo cuota)
+function noVida(c) { return NO_VIDA.indexOf(c) >= 0 || (config().propias || []).some(x => x.nombre === c && x.tipo === 'cuota'); }
+// Las categorías propias entran al presupuesto como las del Calendario: un gasto del mes se reparte parejo (día 0),
+// una cuota cae el día 1 del ciclo. El presupuesto de un gasto del mes sale de Discrecional (lo descuenta Resumen Mes).
+function agregarPropias(cal) {
+  (config().propias || []).forEach(x => { cal[x.nombre] = { dia: x.tipo === 'cuota' ? 1 : 0, plan: x.plan }; });
+  return cal;
+}
 
-// Crea una categoría propia desde la app y la agrega a la lista de la columna Categoría de Movimientos
+// Crea una categoría propia desde la app, con su presupuesto mensual y su tipo
 function nuevaCategoria(b) {
-  const nom = String(b.nombre || '').replace(/\s+/g, ' ').trim(), padre = String(b.padre || '');
+  const nom = String(b.nombre || '').replace(/\s+/g, ' ').trim(), plan = Math.round(Number(b.plan) || 0), tipo = b.tipo === 'cuota' ? 'Cuota o deuda' : 'Gasto del mes';
   if (nom.length < 2 || nom.length > 30) return { error: 'el nombre debe tener entre 2 y 30 letras' };
-  if (/[=+@]/.test(nom.charAt(0))) return { error: 'nombre inválido' };
-  if (PADRES.indexOf(padre) < 0) return { error: 'elige en qué presupuesto cuenta' };
+  if (/[=+@-]/.test(nom.charAt(0))) return { error: 'nombre inválido' };
+  if (!(plan >= 0) || plan > 5000000) return { error: 'presupuesto inválido' };
   if (categorias().concat([SIN_CATEGORIA]).some(c => sinTildes(c).toLowerCase() === sinTildes(nom).toLowerCase())) return { error: 'esa categoría ya existe' };
   const ss = SpreadsheetApp.openById(SPREADSHEET_ID), h = ss.getSheetByName(HOJA_CONFIG);
-  if (h.getMaxColumns() < 9) h.insertColumnsAfter(h.getMaxColumns(), 9 - h.getMaxColumns());
-  if (!h.getRange('H1').getValue()) h.getRange('H1:I1').setValues([['CATEGORÍAS PROPIAS', 'Cuenta en el presupuesto de']]).setFontWeight('bold');
+  if (h.getMaxColumns() < 10) h.insertColumnsAfter(h.getMaxColumns(), 10 - h.getMaxColumns());
+  h.getRange('H1:J1').setValues([['CATEGORÍAS PROPIAS', 'Presupuesto mensual', 'Tipo']]).setFontWeight('bold');
   const col = h.getRange('H2:H60').getValues(), i = col.findIndex(r => !String(r[0]).trim());
   if (i < 0) return { error: 'no caben más categorías propias' };
-  h.getRange(i + 2, 8, 1, 2).setValues([[nom, padre]]);
+  h.getRange(i + 2, 8, 1, 3).setValues([[nom, plan, tipo]]);
   _cfg = null;
   const mov = ss.getSheetByName(HOJA);
   mov.getRange(2, 7, Math.max(1, mov.getMaxRows() - 1), 1).setDataValidation(
     SpreadsheetApp.newDataValidation().requireValueInList([SIN_CATEGORIA].concat(categorias()), true).setAllowInvalid(true).build());
-  return { ok: true, categoria: nom, padre };
+  return { ok: true, categoria: nom, plan, tipo };
 }
 
 function json(o) { return ContentService.createTextOutput(JSON.stringify(o)).setMimeType(ContentService.MimeType.JSON); }
@@ -527,7 +532,7 @@ function resumen() {
   const lk = LockService.getScriptLock();
   if (lk.tryLock(5000)) { try { sincronizarPareja(ss); } catch (e) { Logger.log('Pareja: ' + e); } finally { lk.releaseLock(); } }
   Object.assign(d, resumenCompartidos(ss));
-  d.categorias = categorias(); d.padres = PADRES; d.cat_padre = {}; config().propias.forEach(x => d.cat_padre[x.nombre] = x.padre); d.medios = config().medios;
+  d.categorias = categorias(); d.medios = config().medios;
   d.url_planilla = urlPlanilla();   // la app lo usa para el botón "Abrir planilla" (no queda en el repo público)
   d.generado = Utilities.formatDate(new Date(), TZ, 'dd/MM HH:mm');
   return d;
@@ -592,7 +597,7 @@ function simular(ini, k0, vida, P) {
 function curvaDelGasto(cal, realDia, realCat, N, hoy, varReal, varProy) {
   const planDia = Array(N).fill(0), proyDia = Array(N).fill(0);
   Object.keys(cal).forEach(c => {
-    if (NO_VIDA.indexOf(c) >= 0 || !cal[c].plan) return;
+    if (noVida(c) || !cal[c].plan) return;
     const { dia, plan } = cal[c];
     if (dia > 0) {
       planDia[Math.min(N, dia) - 1] += plan;
@@ -655,7 +660,7 @@ function controlDiario(varDia, varPlan, N, hoy, cats, ingDia) {
     limite_hoy: limite, gastado_hoy: Math.round(hoyG), ingreso_hoy: Math.round(ingHoy), disponible_hoy: disponible,
     compensar_hoy: Math.max(0, -disponible), limite_manana: manana,
     dias_restantes: diasRest, var_plan: Math.round(varPlan + ingAntes + ingHoy), var_gastado: Math.round(hastaAyer + hoyG), var_queda: Math.round(base - hoyG + ingHoy),
-    cats_excedidas: cats.filter(c => c.plan > 0 && c.gastado > c.plan && NO_VIDA.indexOf(c.cat) < 0)
+    cats_excedidas: cats.filter(c => c.plan > 0 && c.gastado > c.plan && !noVida(c.cat))
       .map(c => ({ cat: c.cat, gastado: c.gastado, plan: c.plan, exceso: c.gastado - c.plan })).sort((a, b) => b.exceso - a.exceso),
   };
 }
@@ -750,20 +755,22 @@ function planVsReal(ss) {
   const inicio = diaSueldo(ciclo.getFullYear(), ciclo.getMonth() - 1), N = Math.round((diaSueldo(ciclo.getFullYear(), ciclo.getMonth()) - inicio) / 86400000);
   const hoy = Math.min(N, Math.max(1, Math.floor((new Date() - inicio) / 86400000) + 1));
   const cal = {}; ss.getSheetByName('Calendario').getRange('A2:C18').getValues().forEach(r => { if (r[0]) cal[r[0]] = { dia: Number(r[1]) || 0, plan: Number(r[2]) || 0 }; });
+  agregarPropias(cal);
   let fijoReal = 0, varReal = 0, fijoPlan = 0, varPlan = 0;
-  Object.keys(cal).forEach(c => { if (NO_VIDA.indexOf(c) >= 0) return; if (cal[c].dia > 0) fijoPlan += cal[c].plan; else varPlan += cal[c].plan; });
+  Object.keys(cal).forEach(c => { if (noVida(c)) return; if (cal[c].dia > 0) fijoPlan += cal[c].plan; else varPlan += cal[c].plan; });
   const hoja = ss.getSheetByName(HOJA), n = hoja.getLastRow() - 1;
   const realDia = Array(N).fill(0), varDia = Array(N).fill(0), ingDia = Array(N).fill(0), realCat = {}, realMes = {}, pagos = [];
   const esVariable = c => c !== 'Ajuste familiar' && !((cal[c] || {}).dia > 0);
   let primerMov = null;
+  const propGast = {}; (config().propias || []).forEach(x => propGast[x.nombre] = 0);
   if (n > 0) hoja.getRange(2, 1, n, 7).getValues().forEach(r => {
     if (!r[0]) return;
-    r[6] = catBase(r[6]);   // una categoría propia cuenta en su categoría madre
     const f = new Date(r[0]); if (!primerMov || f < primerMov) primerMov = f;
     if (r[6] === 'Deuda' && mesKey(new Date(r[2])) === kC) pagos.push({ desc: String(r[3]), monto: Number(r[4]) || 0, f });
     if (r[6] === 'Ingreso' && mesKey(new Date(r[2])) === kC)   // ingresos extra (el sueldo no se anota aquí): compensan el gasto
       ingDia[Math.min(N - 1, Math.max(0, Math.floor((f - inicio) / 86400000)))] += Number(r[4]) || 0;
-    if (NO_VIDA.indexOf(r[6]) >= 0) return;
+    if (propGast[r[6]] !== undefined && mesKey(new Date(r[2])) === kC) propGast[r[6]] += Number(r[4]) || 0;
+    if (noVida(r[6])) return;
     let m = Number(r[4]) || 0;
     if (r[6] === 'Ajuste familiar' && r[5] === 'Transferencia recibida') m = -m;   // lo que devuelve la pareja resta
     const kM = mesKey(new Date(r[2])); realMes[kM] = (realMes[kM] || 0) + m;
@@ -774,6 +781,8 @@ function planVsReal(ss) {
     realDia[i] += m;
     if (esVariable(r[6])) varDia[i] += m;
   });
+  // Las categorías propias se muestran como una más, con su presupuesto
+  (config().propias || []).forEach(x => { if (propGast[x.nombre] || x.plan) cats.push({ cat: x.nombre, gastado: Math.round(propGast[x.nombre]), plan: Math.round(x.plan) }); });
   const control = controlDiario(varDia, varPlan, N, hoy, cats, ingDia);
   const estados = leerEstados(ss), pagosPlan = pagosDelPlan(pagos, widgetVals(ss), ciclo, estados);
   const varProy = hoy >= 10 ? varReal * N / hoy : varReal + varPlan * (N - hoy) / N;
@@ -1092,7 +1101,7 @@ function vigilar(filas) {
     avisos.push(['Te pasaste del límite de hoy: compensa ' + plata(c.compensar_hoy), 'Te pasaste del límite de hoy: llevas ' + plata(c.gastado_hoy) + ' de ' + plata(c.limite_hoy) +
       '. Para compensar hoy tienes que poner o generar ' + plata(c.compensar_hoy) + ' (anótalo en la app como Ingreso). Si no, se descuenta de los días que quedan y mañana podrás gastar ' + plata(c.limite_manana) + '.']);
   c.cats_excedidas.forEach(x => {
-    if (compras.some(f => catBase(f[6]) === x.cat) && una('al_cat_' + ciclo + '_' + x.cat))
+    if (compras.some(f => f[6] === x.cat) && una('al_cat_' + ciclo + '_' + x.cat))
       avisos.push([x.cat + ' pasó su presupuesto', x.cat + ' pasó su presupuesto del mes: ' + plata(x.gastado) + ' de ' + plata(x.plan) + ' (' + plata(x.exceso) + ' de más).']);
   });
   const tarjeta = compras.filter(f => /^(Visa|CMR)/i.test(String(f[5])));
@@ -1133,8 +1142,7 @@ function resumenSemanal() {
   let semana = 0;
   const hoja = ss.getSheetByName(HOJA), n = hoja.getLastRow() - 1;
   if (n > 0) hoja.getRange(2, 1, n, 7).getValues().forEach(r => {
-    r[6] = catBase(r[6]);
-    if (!r[0] || new Date(r[0]) < desde || NO_VIDA.indexOf(r[6]) >= 0) return;
+    if (!r[0] || new Date(r[0]) < desde || noVida(r[6])) return;
     const v = (r[6] === 'Ajuste familiar' && r[5] === 'Transferencia recibida' ? -1 : 1) * (Number(r[4]) || 0);
     semana += v; porCat[r[6]] = (porCat[r[6]] || 0) + v;
   });
@@ -1185,6 +1193,7 @@ const DIAS_ADELANTO = 5;
 function adelantarFijos(filas) {
   const ss = SpreadsheetApp.openById(SPREADSHEET_ID), cal = {};
   ss.getSheetByName('Calendario').getRange('A2:C19').getValues().forEach(r => { if (r[0] && Number(r[1]) > 0) cal[String(r[0])] = Number(r[2]) || 0; });
+  (config().propias || []).forEach(x => { if (x.tipo === 'cuota') cal[x.nombre] = x.plan; });
   const candidatas = filas.filter(f => cal[f[6]] && Number(f[4]) > 0);
   if (!candidatas.length) return;
   const hoja = ss.getSheetByName(HOJA), n = hoja.getLastRow() - 1, suma = {}, montos = {};

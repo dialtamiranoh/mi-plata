@@ -64,7 +64,9 @@ Vivienda, Bodega, Alimentacion, Delivery, Transporte, Farmacia, Salud, Educacion
 - Lo que ninguna regla reconoce queda "Sin categoría", llega un correo de aviso y aparece arriba en la pestaña Movimientos.
 - Las transferencias a la pareja por el monto del arriendo o del internet se clasifican como Vivienda; el resto, Pareja.
 - Una corrección manual de categoría nunca se sobrescribe.
-- **Categorías propias**: desde cualquier selector de categoría de la app (Registrar, detalle del movimiento, gasto de la pareja) la opción "+ Nueva categoría" pide un nombre y en qué presupuesto cuenta (una de las categorías de gasto de vida; por defecto Discrecional). Se guardan en la hoja Config, columnas H e I, y se agregan a la lista de la columna Categoría de Movimientos (API `categoria`: nombre, padre). Lo gastado en una categoría propia se suma a su categoría madre en Resumen Mes, el límite diario, las alertas y los resúmenes, así ningún gasto queda fuera del plan.
+- **Categorías propias**: desde cualquier selector de categoría de la app (Registrar, detalle del movimiento, gasto de la pareja) la opción "+ Nueva categoría" pide nombre, presupuesto mensual y tipo. Se guardan en la hoja Config, columnas H (nombre), I (presupuesto, puede ser fórmula) y J (tipo), y se agregan a la lista de la columna Categoría de Movimientos (API `categoria`: nombre, plan, tipo `gasto` o `cuota`). Cada una aparece como una categoría más en "Dónde te desvías" con su gasto y su presupuesto, y suma en el TOTAL de Resumen Mes.
+  - **Gasto del mes**: se reparte parejo en el ciclo, cuenta en el límite diario y en las alertas. Su presupuesto **sale de Discrecional** (Resumen Mes C21 descuenta la suma), para que el plan no cambie.
+  - **Cuota o deuda**: se espera el día 1 del ciclo y no es gasto de vida (como Educacion y Deuda): no cuenta en el límite diario.
 
 ### Cuentas compartidas con la pareja
 
