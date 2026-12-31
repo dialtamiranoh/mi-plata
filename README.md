@@ -40,6 +40,7 @@ App web personal para salir de deudas sin generar deuda nueva, sabiendo en todo 
 - **Por pagar por producto** = lo anotado + compras con ese medio − pagos a ese producto.
 - **Semáforo**: rojo si hay deuda nueva o la plata propia es ≤ 0; ámbar si el gasto va más rápido que el ritmo del mes (5% de tolerancia); verde si va dentro del plan.
 - **Ciclo** = mes del sueldo: un movimiento pertenece al ciclo del mes de (fecha + 1 día).
+- **Pagos adelantados**: un gasto fijo pagado en los últimos 5 días del ciclo, cuando ese mes ya tiene un pago parecido, pasa solo al mes siguiente. El mes de cualquier movimiento se puede cambiar a mano en su detalle.
 
 ### Control diario y seguimiento
 
@@ -88,7 +89,7 @@ Diseño según las Human Interface Guidelines de Apple: títulos grandes que se 
 1. **Inicio**: hoy puedes gastar (o cuánto compensar, con una hoja para registrar el ingreso), plata propia, ¿puedo comprarlo?, pagos del plan, por pagar, plan para salir de deudas, gasto vs presupuesto y dónde te desvías.
 2. **Registrar**: monto, descripción, categoría, medio; con Pareja, el %.
 3. **Movimientos**: buscador, filtro Hoy, Semana, Mes o Todo, dudosos arriba; deslizar una fila para compartir o cambiar la categoría; tocarla abre el detalle.
-4. **Detalle**: categoría editable, compartir con la pareja (monto a dividir y %), link al correo.
+4. **Detalle**: categoría y mes del presupuesto editables, compartir con la pareja (monto a dividir y %), link al correo.
 5. **Pareja**: quién debe a quién, las dos bolsas, agregar un gasto de ella y saldar con confirmación.
 6. **Saldos**: estimado según los correos y corrección con el banco.
 

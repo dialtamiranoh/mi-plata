@@ -180,6 +180,7 @@ function cargarDesde(desde, soloMostrar) {
 
     filas.sort((a, b) => a[0] - b[0] || String(a[1]).localeCompare(String(b[1])));
     if (soloMostrar) { filas.forEach(f => Logger.log(f.join(' | '))); Logger.log(filas.length + ' filas nuevas'); return; }
+    if (filas.length) { try { adelantarFijos(filas); } catch (e) { Logger.log('Adelantar: ' + e); } }
     const saldo = filas.length ? conciliarAjuste(filas) : false;
     if (filas.length) hoja.getRange(hoja.getLastRow() + 1, 1, filas.length, 10).setValues(filas);
     if (saldo) saldar('Transferencia del ' + Utilities.formatDate(saldo, TZ, 'dd/MM'));
@@ -885,6 +886,7 @@ function doPost(e) {
   try {
     if (b.accion === 'agregar') return json(agregarManual(b));
     if (b.accion === 'categorizar') return json(categorizarFila(b));
+    if (b.accion === 'ciclo') return json(cambiarCiclo(b));
     if (b.accion === 'saldos') return json(guardarSaldos(b));
     if (b.accion === 'compartir') return json(compartirMov(b));
     if (b.accion === 'descompartir') return json(descompartir(b));
@@ -908,6 +910,7 @@ function agregarManual(b) {
   const sig = new Date(x.f.getTime() + 86400000), ciclo = new Date(sig.getFullYear(), sig.getMonth(), 1);
   const hm = Utilities.formatDate(f, TZ, 'HH:mm').split(':');
   const fila = [x.f, (Number(hm[0]) * 60 + Number(hm[1])) / 1440, ciclo, desc, monto, x.medio, cat, 'Manual (app)', '', 'manual-' + f.getTime()];
+  try { adelantarFijos([fila]); } catch (e) { Logger.log('Adelantar: ' + e); }
   const hoja = SpreadsheetApp.openById(SPREADSHEET_ID).getSheetByName(HOJA);
   hoja.getRange(hoja.getLastRow() + 1, 1, 1, 10).setValues([fila]);
   // Categoría Pareja: entra de una vez a "Pagué yo" con el % elegido en la app (la sincronización no lo repite: mismo ID)
@@ -1081,4 +1084,49 @@ function asegurarTriggers(forzar) {
   if (cfg.avisoDiario) ScriptApp.newTrigger('avisoDiario').timeBased().everyDays(1).atHour(cfg.avisoHora).create();
   if (cfg.resumenSemanal) ScriptApp.newTrigger('resumenSemanal').timeBased().onWeekDay(ScriptApp.WeekDay[dia]).atHour(cfg.resumenHora).create();
   props.setProperty('trig_firma', firma);
+}
+
+
+// ================= PAGOS ADELANTADOS =================
+// Un gasto fijo (categoría con día mayor que 0 en Calendario, como el arriendo) pagado en los últimos días del ciclo,
+// cuando ese ciclo ya tiene un pago parecido (±15%) o ya cubrió el plan de esa categoría, es el pago del mes siguiente:
+// pasa al ciclo siguiente.
+const DIAS_ADELANTO = 5;
+function adelantarFijos(filas) {
+  const ss = SpreadsheetApp.openById(SPREADSHEET_ID), cal = {};
+  ss.getSheetByName('Calendario').getRange('A2:C19').getValues().forEach(r => { if (r[0] && Number(r[1]) > 0) cal[String(r[0])] = Number(r[2]) || 0; });
+  const candidatas = filas.filter(f => cal[f[6]] && Number(f[4]) > 0);
+  if (!candidatas.length) return;
+  const hoja = ss.getSheetByName(HOJA), n = hoja.getLastRow() - 1, suma = {}, montos = {};
+  const k = (c, cat) => fmtD(new Date(c), 'yyyy-MM') + '|' + cat;
+  const anotar = (key, v) => { suma[key] = (suma[key] || 0) + v; (montos[key] = montos[key] || []).push(v); };
+  if (n > 0) hoja.getRange(2, 3, n, 5).getValues().forEach(r => { if (r[0] && cal[r[4]]) anotar(k(r[0], r[4]), Number(r[2]) || 0); });
+  candidatas.forEach(f => {
+    const c = new Date(f[2]), fin = new Date(c.getFullYear(), c.getMonth() + 1, 0);   // último día del mes del ciclo (llega el sueldo)
+    const diasAlFin = Math.round((fin - new Date(f[0])) / 86400000);
+    const key = k(c, f[6]), v = Number(f[4]);
+    const repetido = (montos[key] || []).some(x => Math.abs(x - v) <= v * 0.15);   // ya hay un pago parecido este ciclo (el arriendo de este mes)
+    if (diasAlFin >= 1 && diasAlFin <= DIAS_ADELANTO && (repetido || (suma[key] || 0) >= cal[f[6]] * 0.9)) {
+      f[2] = new Date(c.getFullYear(), c.getMonth() + 1, 1);
+      f[7] = 'Pago adelantado de ' + MESES_L[f[2].getMonth()] + (f[7] ? '. ' + f[7] : '');
+    }
+    anotar(k(f[2], f[6]), v);
+  });
+}
+
+// Cambia a mano el ciclo (mes del presupuesto) de un movimiento: para pagos adelantados o atrasados.
+function cambiarCiclo(b) {
+  const fila = Number(b.fila), m = String(b.ciclo || '').match(/^(\d{4})-(\d{2})$/);
+  if (!m) return { error: 'ciclo inválido' };
+  const hoja = SpreadsheetApp.openById(SPREADSHEET_ID).getSheetByName(HOJA);
+  if (!(fila >= 2 && fila <= hoja.getLastRow())) return { error: 'fila inválida' };
+  const r = hoja.getRange(fila, 1, 1, 8).getValues()[0];
+  if (String(r[3]) !== String(b.desc)) return { error: 'esa fila cambió, actualiza la lista' };
+  const nuevo = new Date(Number(m[1]), Number(m[2]) - 1, 1), actual = new Date(r[2]);
+  if (Math.abs((nuevo.getFullYear() * 12 + nuevo.getMonth()) - (actual.getFullYear() * 12 + actual.getMonth())) > 2) return { error: 'solo se puede mover hasta dos meses' };
+  hoja.getRange(fila, 3).setValue(nuevo);
+  const nota = String(r[7] || '').replace(/^Pago (adelantado|atrasado) de [a-z]+\.? ?/i, '');
+  const natural = new Date(new Date(r[0]).getTime() + 86400000), kN = natural.getFullYear() * 12 + natural.getMonth(), kX = nuevo.getFullYear() * 12 + nuevo.getMonth();
+  hoja.getRange(fila, 8).setValue(kX === kN ? nota : 'Pago ' + (kX > kN ? 'adelantado' : 'atrasado') + ' de ' + MESES_L[nuevo.getMonth()] + (nota ? '. ' + nota : ''));
+  return { ok: true };
 }

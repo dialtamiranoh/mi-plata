@@ -379,7 +379,7 @@
 
   // Auto-actualización: el ícono de la pantalla de inicio guarda su propia copia de la página.
   // Al abrir, compara esta versión con la publicada en GitHub y, si cambió, recarga sin caché.
-  var VERSION = '2026-12-30.8';
+  var VERSION = '2026-12-30.9';
   function revisarVersion() {
     fetch('index.html?nocache=' + Date.now(), { cache: 'no-store' }).then(function (r) { return r.text(); }).then(function (t) {
       var m = t.match(/var VERSION = '([^']+)'/);
@@ -874,7 +874,13 @@
     if (!m) { $('dCuerpo').innerHTML = '<p class="nota">Este movimiento ya no está en la lista.</p>'; return; }
     var nom = data.pareja || 'Pareja', cats = data.categorias || [], ing = esIngreso(m), dt = new Date(m.f + 'T12:00:00');
     var fecha = DIAS_L[dt.getDay()] + ' ' + dt.getDate() + ' de ' + MESES[dt.getMonth()] + (m.hora ? ', ' + m.hora : '');
-    var ciclo = m.ciclo ? MESES[Number(m.ciclo.slice(5, 7)) - 1] + ' ' + m.ciclo.slice(0, 4) : '-';
+    function opcionesCiclo(c) {
+      if (!/^\d{4}-\d{2}$/.test(c || '')) return '<option>-</option>';
+      var k = Number(c.slice(0, 4)) * 12 + Number(c.slice(5, 7)) - 1, o = '';
+      for (var i = -1; i <= 1; i++) { var x = k + i, v = Math.floor(x / 12) + '-' + String(x % 12 + 1).padStart(2, '0');
+        o += '<option value="' + v + '"' + (i === 0 ? ' selected' : '') + '>' + MESES[x % 12] + ' ' + Math.floor(x / 12) + '</option>'; }
+      return o;
+    }
     $('tbTitle').textContent = m.desc;
     var h = '<div class="dhero"><div class="label">' + esc(m.desc) + '</div><div class="hero ' + (m.monto == null ? 'ambar' : ing ? 'verde' : '') + '">' +
       (m.monto == null ? 'Sin monto' : (ing ? '+' : '') + money(m.monto)) + '</div><div class="sub">' + esc(fecha.charAt(0).toUpperCase() + fecha.slice(1)) + '</div></div>';
@@ -882,7 +888,8 @@
     h += '<div class="group"><div class="cell"><span class="grow">Medio</span><span class="val">' + esc(m.medio || '-') + '</span></div>' +
       '<label class="cell"><span>Categoría</span><select id="dCat">' + (cats.indexOf(m.cat) < 0 ? '<option selected>' + esc(m.cat) + '</option>' : '') +
       cats.map(function (c) { return '<option' + (c === m.cat ? ' selected' : '') + '>' + esc(c) + '</option>'; }).join('') + '</select>' + CHEV + '</label>' +
-      '<div class="cell"><span class="grow">Ciclo</span><span class="val">' + esc(ciclo) + '</span></div></div>';
+      '<label class="cell"><span>Mes del presupuesto</span><select id="dCiclo">' + opcionesCiclo(m.ciclo) + '</select>' + CHEV + '</label></div>' +
+      '<p class="nota">El mes al que se carga en el presupuesto. Cámbialo si pagaste antes o después de tiempo (por ejemplo, el arriendo de enero pagado el 30 de diciembre).</p>';
     var c = m.comp;
     if (puedeCompartir(m) || c) {
       h += '<h2>Cuentas con ' + esc(nom) + '</h2><div class="group">';
@@ -904,6 +911,12 @@
       var sel = this; sel.disabled = true;
       api({ accion: 'categorizar', fila: m.fila, desc: m.desc, categoria: sel.value }).then(function (r) {
         if (r.error) throw new Error(r.error); toast('Guardado como ' + sel.value); return cargar(true);
+      }).catch(function (err) { sel.disabled = false; toast(err.message); });
+    };
+    $('dCiclo').onchange = function () {
+      var sel = this; sel.disabled = true;
+      api({ accion: 'ciclo', fila: m.fila, desc: m.desc, ciclo: sel.value }).then(function (r) {
+        if (r.error) throw new Error(r.error); toast('Cargado a ' + sel.options[sel.selectedIndex].text); return cargar(true);
       }).catch(function (err) { sel.disabled = false; toast(err.message); });
     };
     var tog = $('dTog'); if (!tog) return;
