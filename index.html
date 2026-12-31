@@ -189,7 +189,10 @@
   /* Diseño de la app (fuera del sistema): página, barra fija, aviso fijo */
   html { background: var(--surface); }
   main { max-width: 520px; margin: 0 auto; padding: calc(env(safe-area-inset-top) + var(--space-4)) var(--space-4) calc(env(safe-area-inset-bottom) + 96px); }
-  nav { position: fixed; left: 0; right: 0; bottom: 0; padding-bottom: env(safe-area-inset-bottom); z-index: 15; }
+  nav { position: fixed; left: 0; right: 0; bottom: 0; padding-bottom: env(safe-area-inset-bottom); z-index: 15; transform: translateZ(0); }
+  /* Con el teclado abierto la barra de pestañas se oculta, como en las apps de iOS: así no queda flotando sobre el contenido */
+  body.teclado nav { display: none; }
+  body.teclado main { padding-bottom: var(--space-6); }
   .toast { z-index: 50; position: fixed; left: 50%; bottom: calc(env(safe-area-inset-bottom) + 90px); transform: translateX(-50%); opacity: 0; transition: opacity .2s; pointer-events: none; }
   .toast.show { opacity: 1; }
   @media (prefers-reduced-motion: reduce) { .toast { transition: none; } }
@@ -234,7 +237,7 @@
     </div>
     <h2 id="pagosTitulo" class="hidden">Pagos del plan este mes</h2>
     <div class="group hidden" id="pagosPlan"></div>
-    <p class="nota hidden" id="pagosNota">Lo que pide el plan para salir de deudas a tiempo. Los pagos se reconocen solos desde los correos del banco.</p>
+    <p class="nota hidden" id="pagosNota">Lo que pide el plan para salir de deudas a tiempo, nunca menos que el pago mínimo del banco. Los pagos se reconocen solos desde los correos. Anota cada estado de cuenta en Saldos.</p>
     <h2>Por pagar</h2>
     <div class="group" id="porPagar"></div>
     <h2>Plan para salir de deudas</h2>
@@ -322,6 +325,9 @@
     </div>
     <p class="nota">Hazlo cuando llegue el sueldo o pagues una tarjeta. Al guardar, las compras con tarjeta por pagar vuelven a cero, así que no lo hagas antes de pagarlas. Deja en blanco lo que no quieras cambiar.</p>
     <button class="main" id="bGo">Guardar saldos del banco</button>
+    <h2>Estados de cuenta</h2>
+    <div class="group" id="estados"></div>
+    <p class="nota">Anota lo que dice cada estado de cuenta cuando llegue: monto facturado, pago mínimo y fecha de pago. Así el plan nunca te pide menos que el mínimo y los avisos usan la fecha real.</p>
     <div class="group" style="margin-top:24px">
       <a class="cell hidden" id="linkPlanilla" target="_blank" rel="noopener"><span class="grow" style="color:var(--accent)">Abrir la planilla</span><svg class="ico-inline" viewBox="0 0 24 24" fill="none" stroke="var(--accent)" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 4h6v6M20 4l-9 9M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5"/></svg></a>
       <button class="cell" id="logout"><span class="grow rojo">Desconectar este teléfono</span></button>
@@ -352,6 +358,16 @@
   <div class="seg" id="pPct" style="margin:0"><button type="button" data-p="30">30%</button><button type="button" class="on" data-p="50">50%</button><button type="button" data-p="70">70%</button><button type="button" data-p="100">100%</button></div>
   <p class="nota" id="eCalc"></p>
 </div>
+<div class="sheet hidden" id="sheetEst" role="dialog" aria-modal="true" aria-labelledby="stT">
+  <div class="grabber"></div>
+  <div class="sheetbar"><button class="x" data-cerrar>Cancelar</button><span class="ttl" id="stT">Estado de cuenta</span><button class="ok" id="stGo">Guardar</button></div>
+  <div class="group"><input id="stFac" class="moneyin" inputmode="numeric" aria-label="Monto facturado"><div class="moneyhint" id="stFacH">Monto facturado</div></div>
+  <div class="group">
+    <label class="cell" id="stMinC"><span>Pago mínimo</span><input id="stMin" inputmode="numeric" placeholder="$0"></label>
+    <label class="cell"><span>Pagar hasta</span><input id="stVence" type="date"></label>
+  </div>
+  <p class="nota" id="stNota"></p>
+</div>
 <div class="dim top hidden" id="dimA"></div>
 <div class="alerta hidden" id="alerta" role="alertdialog" aria-modal="true" aria-labelledby="alT" aria-describedby="alP">
   <div class="body"><h4 id="alT"></h4><p id="alP"></p></div>
@@ -381,7 +397,7 @@
 
   // Auto-actualización: el ícono de la pantalla de inicio guarda su propia copia de la página.
   // Al abrir, compara esta versión con la publicada en GitHub y, si cambió, recarga sin caché.
-  var VERSION = '2026-12-30.10';
+  var VERSION = '2026-12-31.1';
   function revisarVersion() {
     fetch('index.html?nocache=' + Date.now(), { cache: 'no-store' }).then(function (r) { return r.text(); }).then(function (t) {
       var m = t.match(/var VERSION = '([^']+)'/);
@@ -407,8 +423,8 @@
   var esc = function (s) { return String(s).replace(/[&<>"']/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]; }); };
 
   // Formato de monto mientras se escribe
-  ['simIn', 'rMonto', 'eMonto', 'scMonto', 'bCuenta', 'bLinea', 'bVisa', 'bCmr'].forEach(function (id) {
-    $(id).addEventListener('input', function (e) { var n = num(e.target.value); e.target.value = n ? money(n) : ''; if (id === 'simIn') sim(); });
+  ['simIn', 'rMonto', 'eMonto', 'scMonto', 'bCuenta', 'bLinea', 'bVisa', 'bCmr', 'stMin', 'stFac'].forEach(function (id) {
+    $(id).addEventListener('input', function (e) { if (id === 'stFac' && estSel === 'Visa USD') return; var n = num(e.target.value); e.target.value = n ? money(n) : ''; if (id === 'simIn') sim(); });
   });
 
   function api(body) {
@@ -437,10 +453,11 @@
     $('sem').className = 'sem ' + sem;
     $('sem').innerHTML = semHtml(sem || 'verde', motivo);
     var usd = function (v) { return 'US$' + (Number(v) || 0).toLocaleString('es-CL', { minimumFractionDigits: 2, maximumFractionDigits: 2 }); };
+    var est = estadosVigentes(d), fe = function (k, sinMin) { var e = est[k]; return e ? (k === 'Visa USD' ? 'Facturado US$' + String(e.facturado).replace('.', ',') : 'Facturado ' + money(e.facturado) + (sinMin ? '' : ', mínimo ' + money(e.minimo))) + ', paga hasta el ' + fechaCorta(e.vence) : null; };
     var deudas = [
-      ['Visa nacional', money(d.visa_nac_por_pagar), 'Cupo disponible ' + money(d.visa_disponible)],
-      ['Visa internacional', usd(d.visa_int_por_pagar_usd), 'En dólares, se actualiza con el banco'],
-      ['CMR Falabella', money(d.cmr_por_pagar), 'Cupo disponible ' + money(d.cmr_disponible)],
+      ['Visa nacional', money(d.visa_nac_por_pagar), fe('Visa') || 'Cupo disponible ' + money(d.visa_disponible)],
+      ['Visa internacional', usd(d.visa_int_por_pagar_usd), fe('Visa USD') || 'En dólares, se actualiza con el banco'],
+      ['CMR Falabella', money(d.cmr_por_pagar), fe('CMR') || 'Cupo disponible ' + money(d.cmr_disponible)],
       ['Línea de crédito', money(d.linea_por_pagar), 'Disponible ' + money(d.linea)]
     ];
     $('porPagar').innerHTML = deudas.map(function (f) {
@@ -450,6 +467,7 @@
     planVsReal(d);
     controlHoy(d.control);
     pagosDelPlan(d.pagos_plan);
+    estadosCuenta(d);
     pareja(d);
     if (/^https:\/\/docs\.google\.com\/spreadsheets\//.test(d.url_planilla || '')) {
       $('abrirPlanilla').href = d.url_planilla; $('abrirPlanilla').classList.remove('hidden');
@@ -644,7 +662,7 @@
   // ---------- Cuentas compartidas ----------
   // ---------- Hojas modales y alerta (patrones de iOS) ----------
   function abrirSheet(id) { cerrarSheets(); $('dim').classList.remove('hidden'); $(id).classList.remove('hidden'); }
-  function cerrarSheets() { ['dim', 'sheetComp', 'sheetElla'].forEach(function (id) { $(id).classList.add('hidden'); }); }
+  function cerrarSheets() { ['dim', 'sheetComp', 'sheetElla', 'sheetEst'].forEach(function (id) { $(id).classList.add('hidden'); }); }
   $('dim').onclick = cerrarSheets;
   [].forEach.call(document.querySelectorAll('[data-cerrar]'), function (b) { b.onclick = cerrarSheets; });
   var alertaFn = null;
@@ -768,9 +786,73 @@
     $('pagosPlan').innerHTML = lista.map(function (p) {
       var cls = p.estado === 'pagado' ? 'verde' : p.estado === 'atrasado' ? 'rojo' : p.dias <= 3 ? 'ambar' : '';
       var est = p.estado === 'pagado' ? 'Pagado' : p.estado === 'atrasado' ? 'Atrasado, venció el ' + p.vence_txt : p.dias === 0 ? 'Vence hoy' : p.dias <= 3 ? 'Vence en ' + p.dias + (p.dias === 1 ? ' día' : ' días') : 'Vence el ' + p.vence_txt;
-      return '<div class="cell"><span class="grow">' + esc(p.deuda) + '<span class="sub ' + cls + '">' + esc(est) + '</span></span><b class="' + (p.estado === 'pagado' ? 'verde' : '') + '">' + money(p.pagado) + ' <span class="val" style="font-weight:400">de ' + money(p.plan) + '</span></b></div>';
+      var extra = p.usd ? 'Se paga completo: US$' + String(p.usd).replace('.', ',') : p.bajo_minimo ? 'Es el mínimo del banco (el plan pedía ' + money(p.plan_original) + ')' : p.minimo ? 'Mínimo del banco ' + money(p.minimo) : '';
+      return '<div class="cell"><span class="grow">' + esc(p.deuda) + '<span class="sub ' + cls + '">' + esc(est) + '</span>' + (extra && p.estado !== 'pagado' ? '<span class="sub">' + esc(extra) + '</span>' : '') + '</span><b class="' + (p.estado === 'pagado' ? 'verde' : '') + '">' + money(p.pagado) + ' <span class="val" style="font-weight:400">de ' + money(p.plan) + '</span></b></div>';
     }).join('');
   }
+
+  // ---------- Estados de cuenta: facturado, mínimo y fecha de pago de cada tarjeta ----------
+  var MES_C = ['ene', 'feb', 'mar', 'abr', 'may', 'jun', 'jul', 'ago', 'sep', 'oct', 'nov', 'dic'];
+  function fechaCorta(iso) { var p = String(iso).split('-'); return Number(p[2]) + ' ' + MES_C[Number(p[1]) - 1]; }
+  // Un estado sirve mientras no haya pasado más de 10 días de su fecha de pago
+  function estadosVigentes(d) {
+    var o = {}, e = d.estados || {}, lim = new Date(Date.now() - 10 * 86400000).toISOString().slice(0, 10);
+    Object.keys(e).forEach(function (k) { if (e[k].vence >= lim) o[k] = e[k]; }); return o;
+  }
+  var EST_DEF = [['CMR', 'CMR Falabella'], ['Visa', 'Visa nacional'], ['Visa USD', 'Visa internacional']], estSel = null;
+  function estadosCuenta(d) {
+    var ev = estadosVigentes(d);
+    $('estados').innerHTML = EST_DEF.map(function (x) {
+      var e = ev[x[0]], sub = e ? (x[0] === 'Visa USD' ? 'US$' + String(e.facturado).replace('.', ',') : money(e.facturado) + ', mínimo ' + money(e.minimo)) + ', paga hasta el ' + fechaCorta(e.vence) : 'Sin anotar este mes';
+      return '<button class="cell" data-est="' + x[0] + '"><span class="grow">' + x[1] + '<span class="sub' + (e ? '' : ' ambar') + '">' + sub + '</span></span>' + CHEV + '</button>';
+    }).join('');
+  }
+  $('estados').addEventListener('click', function (e) {
+    var b = e.target.closest('[data-est]'); if (!b || !data) return;
+    estSel = b.dataset.est; var usdE = estSel === 'Visa USD', act = (data.estados || {})[estSel];
+    var nom = EST_DEF.filter(function (x) { return x[0] === estSel; })[0][1];
+    $('stT').textContent = nom; $('stFacH').textContent = usdE ? 'Monto facturado en dólares' : 'Monto facturado';
+    $('stFac').setAttribute('inputmode', usdE ? 'decimal' : 'numeric'); $('stFac').placeholder = usdE ? 'US$0' : '$0';
+    $('stMinC').classList.toggle('hidden', usdE);
+    $('stFac').value = act && act.vence >= new Date().toISOString().slice(0, 10) ? (usdE ? String(act.facturado).replace('.', ',') : money(act.facturado)) : '';
+    $('stMin').value = act && !usdE && act.vence >= new Date().toISOString().slice(0, 10) ? money(act.minimo) : '';
+    $('stVence').value = act && act.vence >= new Date().toISOString().slice(0, 10) ? act.vence : '';
+    $('stNota').textContent = usdE ? 'Lo internacional se paga completo para no pagar intereses en dólares. El plan lo convierte a $950 por dólar.' : 'El plan te pedirá lo que dice el plan o el mínimo, lo que sea mayor.';
+    abrirSheet('sheetEst');
+  });
+  $('stGo').onclick = function () {
+    var usdE = estSel === 'Visa USD', fac = usdE ? Number(String($('stFac').value).replace(/[^\d,.]/g, '').replace(',', '.')) : num($('stFac').value);
+    var body = { accion: 'estado', deuda: estSel, facturado: fac, minimo: usdE ? 0 : num($('stMin').value), vence: $('stVence').value };
+    if (!(fac > 0) || !body.vence || (!usdE && !(body.minimo > 0))) { toast('Completa el monto, el mínimo y la fecha'); return; }
+    $('stGo').disabled = true;
+    api(body).then(function (r) { if (r.error) throw new Error(r.error); cerrarSheets(); toast('Estado de cuenta guardado'); return cargar(true); })
+      .catch(function (e) { toast(e.message); }).then(function () { $('stGo').disabled = false; });
+  };
+
+  // ---------- Teclado: la barra de pestañas se oculta mientras se escribe y vuelve al cerrarlo ----------
+  (function () {
+    var esCampo = function (el) { return el && (el.tagName === 'TEXTAREA' || el.tagName === 'SELECT' || (el.tagName === 'INPUT' && !/^(checkbox|radio|button|submit|range)$/.test(el.type))); };
+    var t = null;
+    document.addEventListener('focusin', function (e) { if (esCampo(e.target)) { clearTimeout(t); document.body.classList.add('teclado'); } });
+    document.addEventListener('focusout', function () {
+      clearTimeout(t);
+      t = setTimeout(function () {
+        if (esCampo(document.activeElement)) return;
+        document.body.classList.remove('teclado'); abierto = false;
+        window.scrollTo(window.scrollX, window.scrollY);   // iOS a veces deja la vista corrida al cerrar el teclado
+      }, 150);
+    });
+    // Si el teclado se cierra sin perder el foco (gesto de bajar), también vuelve la barra
+    var abierto = false;
+    if (window.visualViewport) visualViewport.addEventListener('resize', function () {
+      if (visualViewport.height < window.innerHeight * 0.75) { abierto = true; return; }
+      if (abierto && visualViewport.height > window.innerHeight * 0.9 && document.body.classList.contains('teclado')) {
+        abierto = false;
+        if (document.activeElement && document.activeElement.blur) document.activeElement.blur();
+        document.body.classList.remove('teclado');
+      }
+    });
+  })();
 
   // ---------- Movimientos: búsqueda, filtro Hoy / Semana / Mes / Todo, dudosos arriba, deslizar para acciones ----------
   var filtroMov = 'mes', DIAS = ['dom', 'lun', 'mar', 'mié', 'jue', 'vie', 'sáb'], DIAS_L = ['domingo', 'lunes', 'martes', 'miércoles', 'jueves', 'viernes', 'sábado'];

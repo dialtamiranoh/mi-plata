@@ -630,20 +630,70 @@ function controlDiario(varDia, varPlan, N, hoy, cats, ingDia) {
 
 // Pagos a deudas que pide el plan en el ciclo (Widget: abono_cmr, abono_visa, abono_linea) contra lo pagado según los correos.
 // Vencimiento: día del mes del ciclo según la hoja Config (pago_cmr_dia, pago_visa_dia, pago_linea_dia).
-function pagosDelPlan(pagos, w, ciclo) {
+function pagosDelPlan(pagos, w, ciclo, estados) {
   const cfg = config(), y = ciclo.getFullYear(), mo = ciclo.getMonth(), hoy = new Date(); hoy.setHours(0, 0, 0, 0);
+  estados = estados || {};
+  // Un estado de cuenta vale para este ciclo si vence entre el día del sueldo que lo abre y 45 días después
+  const ini = diaSueldo(y, mo - 1), fin = new Date(ini.getTime() + 45 * 86400000);
+  const est = k => { const e = estados[k]; return e && e.vence >= ini && e.vence < fin ? e : null; };
+  const eUsd = est('Visa USD');
   const defs = [
-    { deuda: 'CMR', plan: Number(w.abono_cmr) || 0, dia: cfg.pago.cmr, es: d => /CMR/i.test(d) },
-    { deuda: 'Visa', plan: Number(w.abono_visa) || 0, dia: cfg.pago.visa, es: d => /VISA/i.test(d) && !/USD/i.test(d) },
-    { deuda: 'Línea de crédito', plan: Number(w.abono_linea) || 0, dia: cfg.pago.linea, es: d => /L[IÍ]NEA/i.test(sinTildes(d)) },
+    { deuda: 'CMR', plan: Number(w.abono_cmr) || 0, dia: cfg.pago.cmr, est: est('CMR'), es: d => /CMR/i.test(d) },
+    { deuda: 'Visa', plan: Number(w.abono_visa) || 0, dia: cfg.pago.visa, est: est('Visa'), es: d => /VISA/i.test(d) && !/USD/i.test(d) },
+    { deuda: 'Línea de crédito', plan: Number(w.abono_linea) || 0, dia: cfg.pago.linea, est: null, es: d => /L[IÍ]NEA/i.test(sinTildes(d)) },
   ];
-  return defs.filter(x => x.plan > 0).map(x => {
+  // La Visa internacional se paga completa: lo facturado en dólares, convertido para comparar con el pago en pesos
+  // El pago de Visa del plan cubre la nacional y la internacional juntas: lo internacional se descuenta de la nacional
+  if (eUsd && eUsd.facturado > 0) defs[1].plan = Math.max(0, defs[1].plan - Math.round(eUsd.facturado * TC_USD));
+  if (eUsd && eUsd.facturado > 0) defs.push({ deuda: 'Visa internacional', plan: Math.round(eUsd.facturado * TC_USD), dia: cfg.pago.visa, est: eUsd, usd: eUsd.facturado,
+    es: d => /VISA/i.test(d) && /USD/i.test(d) });
+  return defs.filter(x => x.plan > 0 || (x.est && x.est.minimo > 0)).map(x => {
+    const minimo = x.est && !x.usd ? Math.round(x.est.minimo) : 0, pedir = Math.max(Math.round(x.plan), minimo);
     const pagado = Math.round(pagos.filter(p => x.es(p.desc)).reduce((a, p) => a + p.monto, 0));
-    const vence = new Date(y, mo, Math.min(x.dia, new Date(y, mo + 1, 0).getDate())), dias = Math.round((vence - hoy) / 86400000);
-    const estado = pagado >= x.plan - 1000 ? 'pagado' : dias < 0 ? 'atrasado' : 'pendiente';
-    return { deuda: x.deuda, plan: Math.round(x.plan), pagado, falta: Math.max(0, Math.round(x.plan - pagado)),
+    const vence = x.est ? x.est.vence : new Date(y, mo, Math.min(x.dia, new Date(y, mo + 1, 0).getDate())), dias = Math.round((vence - hoy) / 86400000);
+    const tol = x.usd ? Math.max(1000, pedir * 0.1) : 1000;
+    const estado = pagado >= pedir - tol ? 'pagado' : dias < 0 ? 'atrasado' : 'pendiente';
+    return { deuda: x.deuda, plan: pedir, plan_original: Math.round(x.plan), minimo, bajo_minimo: minimo > Math.round(x.plan),
+      facturado: x.est ? x.est.facturado : null, usd: x.usd || null, pagado, falta: Math.max(0, Math.round(pedir - pagado)),
       vence: Utilities.formatDate(vence, TZ, 'yyyy-MM-dd'), vence_txt: vence.getDate() + ' de ' + MESES_L[vence.getMonth()], dias, estado };
   });
+}
+
+// ================= ESTADOS DE CUENTA =================
+// Lo que dice cada estado de cuenta (monto facturado, pago mínimo y fecha de pago), anotado desde la app.
+const HOJA_ESTADOS = 'Estados de cuenta', DEUDAS_ESTADO = ['CMR', 'Visa', 'Visa USD'];
+function hojaEstados(ss) {
+  let h = ss.getSheetByName(HOJA_ESTADOS);
+  if (!h) {
+    h = ss.insertSheet(HOJA_ESTADOS);
+    h.getRange(1, 1, 1, 5).setValues([['Deuda', 'Facturado', 'Pago mínimo', 'Pagar hasta', 'Anotado']]).setFontWeight('bold');
+    h.getRange(2, 1, DEUDAS_ESTADO.length, 1).setValues(DEUDAS_ESTADO.map(d => [d]));
+    h.getRange('D2:D4').setNumberFormat('dd/MM/yyyy'); h.getRange('E2:E4').setNumberFormat('dd/MM/yyyy HH:mm');
+    h.setFrozenRows(1);
+  }
+  return h;
+}
+function leerEstados(ss) {
+  const h = ss.getSheetByName(HOJA_ESTADOS), out = {}; if (!h) return out;
+  h.getRange(2, 1, DEUDAS_ESTADO.length, 5).getValues().forEach(r => {
+    if (DEUDAS_ESTADO.indexOf(r[0]) < 0 || !(r[3] instanceof Date)) return;
+    out[r[0]] = { facturado: Number(r[1]) || 0, minimo: Number(r[2]) || 0, vence: new Date(r[3].getFullYear(), r[3].getMonth(), r[3].getDate()) };
+  });
+  return out;
+}
+function estadosParaApp(estados) {
+  const o = {}; Object.keys(estados).forEach(k => { const e = estados[k]; o[k] = { facturado: e.facturado, minimo: e.minimo, vence: Utilities.formatDate(e.vence, TZ, 'yyyy-MM-dd') }; });
+  return o;
+}
+function guardarEstado(b) {
+  const i = DEUDAS_ESTADO.indexOf(b.deuda); if (i < 0) return { error: 'deuda desconocida' };
+  const fac = Number(b.facturado), min = b.deuda === 'Visa USD' ? 0 : Number(b.minimo), m = String(b.vence || '').match(/^(\d{4})-(\d{2})-(\d{2})$/);
+  if (!(fac >= 0) || !(min >= 0) || !m) return { error: 'faltan datos: monto facturado, pago mínimo y fecha de pago' };
+  if (min > fac) return { error: 'el pago mínimo no puede ser mayor que lo facturado' };
+  const vence = new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3]));
+  const ss = SpreadsheetApp.openById(SPREADSHEET_ID);
+  hojaEstados(ss).getRange(i + 2, 2, 1, 4).setValues([[fac, min, vence, new Date()]]);
+  return { ok: true };
 }
 
 function planVsReal(ss) {
@@ -692,7 +742,7 @@ function planVsReal(ss) {
     if (esVariable(r[6])) varDia[i] += m;
   });
   const control = controlDiario(varDia, varPlan, N, hoy, cats, ingDia);
-  const pagosPlan = pagosDelPlan(pagos, widgetVals(ss), ciclo);
+  const estados = leerEstados(ss), pagosPlan = pagosDelPlan(pagos, widgetVals(ss), ciclo, estados);
   const varProy = hoy >= 10 ? varReal * N / hoy : varReal + varPlan * (N - hoy) / N;
   const vidaReal = Math.round(Math.max(fijoReal, fijoPlan) + varProy);
   const curvaGasto = curvaDelGasto(cal, realDia, realCat, N, hoy, varReal, varProy);
@@ -728,7 +778,7 @@ function planVsReal(ss) {
   const atraso = kProyFin == null ? null : kProyFin - kPlanFin;
   return {
     plan_categorias: cats, ciclo_nombre: MESES_L[kC % 12], curva_gasto: curvaGasto, curva_gasto_meses: curvaGastoMeses,
-    control, pagos_plan: pagosPlan,
+    control, pagos_plan: pagosPlan, estados: estadosParaApp(estados),
     meta: { fin_plan: nombreMes(kPlanFin), fin_proy: kProyFin == null ? 'más de 6 años' : nombreMes(kProyFin), atraso_meses: atraso,
       vida_plan: Math.round(P.vidaPlan), vida_real: vidaReal, deuda_hoy: dr.total, deuda_plan_hoy: pM[kC] },
     curvas: {
@@ -889,6 +939,7 @@ function doPost(e) {
     if (b.accion === 'agregar') return json(agregarManual(b));
     if (b.accion === 'categorizar') return json(categorizarFila(b));
     if (b.accion === 'ciclo') return json(cambiarCiclo(b));
+    if (b.accion === 'estado') return json(guardarEstado(b));
     if (b.accion === 'saldos') return json(guardarSaldos(b));
     if (b.accion === 'compartir') return json(compartirMov(b));
     if (b.accion === 'descompartir') return json(descompartir(b));
@@ -1020,7 +1071,9 @@ function vigilar(filas) {
 function lineasPagos(pagos, soloUrgentes) {
   return pagos.filter(p => p.estado !== 'pagado' && (!soloUrgentes || p.dias <= 3)).map(p =>
     (p.estado === 'atrasado' ? 'Atrasado: ' : p.dias === 0 ? 'Vence hoy: ' : 'Vence el ' + p.vence_txt + ': ') +
-    p.deuda + ', el plan dice pagar ' + plata(p.plan) + (p.pagado ? ' (llevas ' + plata(p.pagado) + ', faltan ' + plata(p.falta) + ')' : '') + '.');
+    p.deuda + (p.usd ? ', paga completo lo facturado (US$' + p.usd + ', unos ' + plata(p.plan) + ')' : ', el plan dice pagar ' + plata(p.plan)) +
+    (p.bajo_minimo ? ' (es el mínimo del banco: el plan pedía ' + plata(p.plan_original) + ', y pagar menos genera mora)' : '') +
+    (p.pagado ? ' (llevas ' + plata(p.pagado) + ', faltan ' + plata(p.falta) + ')' : '') + '.');
 }
 
 // Cada mañana: el límite del día, pagos por vencer y desvíos.

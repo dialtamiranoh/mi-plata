@@ -48,6 +48,7 @@ App web personal para salir de deudas sin generar deuda nueva, sabiendo en todo 
 - **Alertas por correo** al llegar un movimiento: límite del día superado, categoría sobre su presupuesto, compra con tarjeta sin plata propia.
 - **Aviso diario** con el límite del día y pagos por vencer, y **resumen semanal** con el gasto de la semana, el mes, la deuda y la meta.
 - **Pagos del plan**: lo que el plan pide pagar a cada deuda en el mes contra lo pagado, con vencimiento.
+- **Estados de cuenta** (hoja "Estados de cuenta", la crea el script; se anotan en Saldos): monto facturado, pago mínimo y fecha de pago de la CMR, la Visa nacional y la Visa internacional (en US$). Valen para el ciclo si vencen dentro de los 45 días desde el día del sueldo. Con ellos, cada pago del plan pide el mayor entre el plan y el mínimo del banco, y vence en la fecha real del estado. La Visa internacional se pide completa (US$ × $950) y se descuenta del pago de Visa del plan, que cubre ambas. Los avisos dicen cuando el mínimo supera al plan. API `estado`: deuda (CMR, Visa, Visa USD), facturado, minimo, vence (yyyy-MM-dd).
 - Horas, días de pago y qué avisos se envían se configuran en la hoja Config.
 
 ### Plan de deudas
