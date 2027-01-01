@@ -931,7 +931,7 @@ function resumenCompartidos(ss) {
   const comp = leerComp(ss), pend = comp.filter(c => c.estado === 'Pendiente');
   const yo = pend.filter(c => c.pago === 'Yo'), ella = pend.filter(c => c.pago !== 'Yo');
   const meDebe = yo.reduce((a, c) => a + c.debe, 0), leDebo = ella.reduce((a, c) => a + c.debe, 0);
-  const fmt = c => ({ id: c.id, fecha: Utilities.formatDate(new Date(c.fecha), TZ, 'dd/MM'), desc: c.desc, total: Math.round(c.total), base: Math.round(c.base), debe: Math.round(c.debe), pct: c.pct });
+  const fmt = c => ({ id: c.id, fecha: Utilities.formatDate(new Date(c.fecha), TZ, 'dd/MM'), iso: Utilities.formatDate(new Date(c.fecha), TZ, 'yyyy-MM-dd'), fila: c.fila, desc: c.desc, total: Math.round(c.total), base: Math.round(c.base), debe: Math.round(c.debe), pct: c.pct });
   const marcados = {}; comp.forEach(c => { if (c.mov) marcados[c.mov] = c.estado === 'Excluido' ? '' : c.estado; });
   // mis movimientos recientes que se pueden marcar como compartidos
   const recientes = [], limite = new Date(Date.now() - 45 * 86400000);

@@ -410,7 +410,7 @@
 
   // Auto-actualización: el ícono de la pantalla de inicio guarda su propia copia de la página.
   // Al abrir, compara esta versión con la publicada en GitHub y, si cambió, recarga sin caché.
-  var VERSION = '2027-01-01.3';
+  var VERSION = '2027-01-01.4';
   function revisarVersion() {
     fetch('index.html?nocache=' + Date.now(), { cache: 'no-store' }).then(function (r) { return r.text(); }).then(function (t) {
       var m = t.match(/var VERSION = '([^']+)'/);
@@ -450,6 +450,10 @@
   function cargar(silencioso) {
     return api().then(function (d) {
       if (d.error) throw new Error(d.error);
+      // Orden: categorías de la A a la Z; movimientos y gastos compartidos del más nuevo al más antiguo
+      d.categorias = alfa(d.categorias || []);
+      (d.movimientos || []).sort(porFechaMov);
+      [d.comp_yo, d.comp_ella].forEach(function (l) { (l || []).sort(function (a, b) { return String(b.iso || '').localeCompare(String(a.iso || '')) || (b.fila || 0) - (a.fila || 0); }); });
       data = d; pintar();
     }).catch(function (e) {
       if (String(e.message) === 'sin acceso') { toast('Clave incorrecta'); mostrarSetup(); return; }
@@ -805,6 +809,9 @@
     }).join('');
   }
 
+  function alfa(arr) { return arr.slice().sort(function (a, b) { return a.localeCompare(b, 'es', { sensitivity: 'base' }); }); }
+  function porFechaMov(a, b) { return (b.f + ' ' + (b.hora || '')).localeCompare(a.f + ' ' + (a.hora || '')) || b.fila - a.fila; }
+
   // ---------- Link al correo del banco: en iPhone abre la app Mail directo (sin pasar por Safari); en computador, Gmail ----------
   function linkCorreo(link) {
     if (!link) return '';
@@ -980,7 +987,7 @@
     var lista = todos.filter(function (m) {
       var okF = filtroMov === 'hoy' ? m.f === hoy : filtroMov === 'semana' ? m.f >= semana && m.f <= hoy : filtroMov === 'mes' ? m.ciclo === d.ciclo_actual : true;
       return okF && (!qq || sinT(m.desc + ' ' + m.cat + ' ' + m.medio + ' ' + m.nota).indexOf(qq) >= 0);
-    });
+    }).sort(porFechaMov);
     var gasto = 0, ingreso = 0;
     lista.forEach(function (m) { if (esIngreso(m)) ingreso += m.monto || 0; else gasto += m.monto || 0; });
     $('movResumen').textContent = lista.length ? lista.length + (lista.length === 1 ? ' movimiento' : ' movimientos') + ', salidas ' + money(gasto) + (ingreso ? ', entradas ' + money(ingreso) : '') : (qq ? 'Nada coincide con la búsqueda.' : 'Sin movimientos en este período.');
