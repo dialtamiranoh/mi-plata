@@ -328,9 +328,9 @@
     <h2>Estados de cuenta</h2>
     <div class="group" id="estados"></div>
     <p class="nota" id="estNota">Anota lo que dice cada estado de cuenta cuando llegue: monto facturado, pago mínimo y fecha de pago. Así el plan nunca te pide menos que el mínimo y los avisos usan la fecha real.</p>
-    <h2>Categorías propias</h2>
+    <h2>Categorías</h2>
     <div class="group" id="propias"></div>
-    <p class="nota">Toca una para cambiar su nombre, presupuesto o tipo. Si cambias el nombre, se actualizan todos los movimientos que la tienen.</p>
+    <p class="nota">Toca una para cambiar su nombre; en las que creaste también el presupuesto y el tipo. Al cambiar el nombre se actualizan todos los movimientos que la tienen.</p>
     <div class="group" style="margin-top:24px">
       <a class="cell hidden" id="linkPlanilla" target="_blank" rel="noopener"><span class="grow" style="color:var(--accent)">Abrir la planilla</span><svg class="ico-inline" viewBox="0 0 24 24" fill="none" stroke="var(--accent)" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 4h6v6M20 4l-9 9M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5"/></svg></a>
       <button class="cell" id="logout"><span class="grow rojo">Desconectar este teléfono</span></button>
@@ -410,7 +410,7 @@
 
   // Auto-actualización: el ícono de la pantalla de inicio guarda su propia copia de la página.
   // Al abrir, compara esta versión con la publicada en GitHub y, si cambió, recarga sin caché.
-  var VERSION = '2026-12-31.4';
+  var VERSION = '2027-01-01.1';
   function revisarVersion() {
     fetch('index.html?nocache=' + Date.now(), { cache: 'no-store' }).then(function (r) { return r.text(); }).then(function (t) {
       var m = t.match(/var VERSION = '([^']+)'/);
@@ -713,7 +713,7 @@
     $('pAgregar').textContent = 'Agregar un gasto de ' + nom; $('seT').textContent = 'Gasto de ' + nom;
     $('pSaldar').disabled = !yo.length && !ella.length;
     $('pSaldar').textContent = t > 0 ? 'Ya transferí: saldar cuentas' : t < 0 ? 'Ya me transfirió: saldar cuentas' : 'Saldar cuentas';
-    llenarCats($('eCat'), d.categorias || [], '', 'Alimentacion');
+    llenarCats($('eCat'), d.categorias || [], '', CN('Alimentacion'));
   }
   $('segBolsa').addEventListener('click', function (e) {
     var b = e.target.closest('button'); if (!b) return; bolsa = b.dataset.b;
@@ -821,21 +821,27 @@
     catCb = cb; catVolver = volver; catEdit = edit || null;
     $('ctT').textContent = edit ? 'Editar categoría' : 'Nueva categoría'; $('cGo').textContent = edit ? 'Guardar' : 'Crear';
     $('cNom').value = edit ? edit.nombre : ''; $('cPlan').value = edit ? money(edit.plan) : '';
+    var fija = !!(edit && edit.fija); $('cPlan').closest('.cell').classList.toggle('hidden', fija); $('cTipo').classList.toggle('hidden', fija);
     tipoCat(edit ? edit.tipo : 'gasto'); abrirSheet('sheetCat'); if (!edit) setTimeout(function () { $('cNom').focus(); }, 50);
   }
   function listaPropias(d) {
     var ps = d.propias || [];
-    $('propias').innerHTML = ps.map(function (x, i) {
+    $('propias').innerHTML = (d.cats_fijas || []).map(function (x, i) {
+      return '<button class="cell" data-fija="' + i + '"><span class="grow">' + esc(x.nombre) + '<span class="sub">Fija' + (x.nombre !== x.original ? ', antes ' + esc(x.original) : '') + '</span></span>' + CHEV + '</button>';
+    }).join('') + ps.map(function (x, i) {
       return '<button class="cell" data-prop="' + i + '"><span class="grow">' + esc(x.nombre) + '<span class="sub">' + (x.tipo === 'cuota' ? 'Cuota o deuda' : 'Gasto del mes') + ', ' + money(x.plan) + ' al mes' + (x.formula ? ' (fórmula)' : '') + '</span></span>' + CHEV + '</button>';
     }).join('') + '<button class="cell" id="propNueva"><span class="grow" style="color:var(--accent)">Nueva categoría</span></button>';
   }
   $('propias').addEventListener('click', function (e) {
     if (e.target.closest('#propNueva')) { pedirCategoria(null, null); return; }
+    var fj = e.target.closest('[data-fija]');
+    if (fj && data) { pedirCategoria(null, null, { nombre: data.cats_fijas[Number(fj.dataset.fija)].nombre, fija: true, tipo: 'gasto', plan: 0 }); return; }
     var b = e.target.closest('[data-prop]'); if (!b || !data) return;
     pedirCategoria(null, null, data.propias[Number(b.dataset.prop)]);
   });
   function tipoCat(t) {
     [].forEach.call($('cTipo').children, function (b) { b.classList.toggle('on', b.dataset.t === t); });
+    if (catEdit && catEdit.fija) { $('cNota').textContent = 'Es una categoría fija: su presupuesto sale de la hoja Supuestos. Al cambiar el nombre se actualiza en toda la planilla: movimientos, Resumen, Calendario, reglas y bolsas.'; return; }
     $('cNota').textContent = (catEdit && catEdit.formula ? 'Este presupuesto lo calcula una fórmula de la planilla: si lo cambias aquí queda fijo. ' : '') + (catEdit ? 'Al cambiar el nombre se actualizan todos sus movimientos. ' : '') + (t === 'cuota'
       ? 'Una cuota o pago de deuda (como el CAE): se espera una vez al mes y no cuenta en tu límite diario. Pon el monto real de la cuota.'
       : 'Un gasto del día a día con su propio presupuesto. Ese presupuesto sale de Discrecional, para que el plan siga igual, y cuenta en tu límite diario y en las alertas.');
@@ -849,7 +855,7 @@
     if (nom.length < 2) { toast('Escribe un nombre'); return; }
     $('cGo').disabled = true;
     var ed = catEdit, body = ed
-      ? { accion: 'editarCategoria', nombre: ed.nombre, nuevo: nom, tipo: tipo, plan: plan === ed.plan ? '' : (plan || 0) }
+      ? (ed.fija ? { accion: 'editarCategoria', nombre: ed.nombre, nuevo: nom } : { accion: 'editarCategoria', nombre: ed.nombre, nuevo: nom, tipo: tipo, plan: plan === ed.plan ? '' : (plan || 0) })
       : { accion: 'categoria', nombre: nom, plan: plan || 0, tipo: tipo };
     api(body).then(function (r) {
       if (r.error) throw new Error(r.error);
@@ -935,11 +941,13 @@
   var filtroMov = 'mes', DIAS = ['dom', 'lun', 'mar', 'mié', 'jue', 'vie', 'sáb'], DIAS_L = ['domingo', 'lunes', 'martes', 'miércoles', 'jueves', 'viernes', 'sábado'];
   var MESES = ['enero', 'febrero', 'marzo', 'abril', 'mayo', 'junio', 'julio', 'agosto', 'septiembre', 'octubre', 'noviembre', 'diciembre'];
   var NO_COMP = ['Deuda', 'Ingreso', 'Ahorro', 'Educacion', 'Ajuste familiar'];
+  // Nombre actual de una categoría fija (se pueden renombrar)
+  function CN(c) { var f = ((data && data.cats_fijas) || []).filter(function (x) { return x.original === c; })[0]; return f ? f.nombre : c; }
   var ICO_P = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="8" cy="9" r="3"/><circle cx="16" cy="9" r="3"/><path d="M3 19c.6-2.8 2.6-4 5-4s4.4 1.2 5 4M13 19c.6-2.8 2.6-4 5-4"/></svg>';
   var ICO_C = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4 7h16M4 12h10M4 17h6"/></svg>';
   var sinT = function (x) { return String(x || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase(); };
-  var esIngreso = function (m) { return m.cat === 'Ingreso' || m.medio === 'Transferencia recibida'; };
-  var puedeCompartir = function (m) { return !esIngreso(m) && m.id && m.monto && NO_COMP.indexOf(m.cat) < 0; };
+  var esIngreso = function (m) { return m.cat === CN('Ingreso') || m.medio === 'Transferencia recibida'; };
+  var puedeCompartir = function (m) { return !esIngreso(m) && m.id && m.monto && NO_COMP.map(CN).indexOf(m.cat) < 0; };
   function movPorFila(f) { return (data && data.movimientos || []).filter(function (m) { return m.fila === f; })[0]; }
 
   function filaMov(m) {
@@ -1104,7 +1112,7 @@
   // Categoría Pareja: el gasto entra a tu bolsa compartida con el % elegido
   var rPct = 50;
   function rPareja() {
-    var es = $('rCat').value === 'Pareja', nom = (data && data.pareja) || 'la otra persona';
+    var es = $('rCat').value === CN('Pareja'), nom = (data && data.pareja) || 'la otra persona';
     $('rParejaBox').classList.toggle('hidden', !es);
     if (!es) return;
     $('rPctLabel').textContent = 'Parte que le corresponde a ' + nom;
@@ -1122,7 +1130,7 @@
   $('rGo').onclick = function () {
     var on = $('rMedio').querySelector('.on');
     var body = { accion: 'agregar', monto: num($('rMonto').value), desc: $('rDesc').value.trim(), medio: on ? on.dataset.m : 'Efectivo', categoria: $('rCat').value };
-    if (body.categoria === 'Pareja') body.pct = rPct;
+    if (body.categoria === CN('Pareja')) body.pct = rPct;
     if (!body.monto) return toast('Falta el monto');
     if (!body.desc) return toast('Falta la descripción');
     $('rGo').disabled = true;
