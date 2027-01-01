@@ -410,7 +410,7 @@
 
   // Auto-actualización: el ícono de la pantalla de inicio guarda su propia copia de la página.
   // Al abrir, compara esta versión con la publicada en GitHub y, si cambió, recarga sin caché.
-  var VERSION = '2027-01-01.2';
+  var VERSION = '2027-01-01.3';
   function revisarVersion() {
     fetch('index.html?nocache=' + Date.now(), { cache: 'no-store' }).then(function (r) { return r.text(); }).then(function (t) {
       var m = t.match(/var VERSION = '([^']+)'/);
@@ -805,6 +805,18 @@
     }).join('');
   }
 
+  // ---------- Link al correo del banco: en iPhone abre la app Mail directo (sin pasar por Safari); en computador, Gmail ----------
+  function linkCorreo(link) {
+    if (!link) return '';
+    if (link.charAt(0) !== '?') return link;
+    var q = new URLSearchParams(link), hex = /^[0-9a-f]{12,}$/;
+    var ios = /iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+    var mid = (q.get('m') || '').replace(/[^\w.@+\-=$]/g, ''), g = q.get('g') || '', t = q.get('t') || g, u = q.get('u') || '';
+    if (ios && mid) return 'message:%3C' + encodeURIComponent(mid).replace(/%40/g, '@') + '%3E';
+    var dec = function (h) { return BigInt('0x' + h).toString(); };
+    return hex.test(g) ? 'https://mail.google.com/mail/' + (u ? '?authuser=' + encodeURIComponent(u) : 'u/0/') + '#all/thread-f:' + dec(hex.test(t) ? t : g) + '%7Cmsg-f:' + dec(g) : 'https://mail.google.com/';
+  }
+
   // ---------- Categorías propias: se crean desde cualquier selector de categoría ----------
   var NUEVA = '__nueva', OPT_NUEVA = '<option value="__nueva">+ Nueva categoría</option>';
   // Rellena un selector con las categorías y la opción de crear una; conserva lo elegido si sigue existiendo
@@ -1074,7 +1086,8 @@
         '<button class="cell" id="dGo"><span class="grow" style="color:var(--accent);font-weight:600">Agregar a mi bolsa</span></button></div>';
       h += '</div>';
     }
-    if (m.link) h += '<div class="group"><a class="cell" href="' + esc(m.link) + '" target="_blank" rel="noopener"><span class="grow" style="color:var(--accent)">Abrir el correo del banco</span>' + EXT + '</a></div>';
+    var lk = linkCorreo(m.link);
+    if (lk) h += '<div class="group"><a class="cell" href="' + esc(lk) + '"' + (/^message:/.test(lk) ? '' : ' target="_blank" rel="noopener"') + '><span class="grow" style="color:var(--accent)">Abrir el correo del banco</span>' + EXT + '</a></div>';
     $('dCuerpo').innerHTML = h;
 
     $('dCat').onchange = function () {

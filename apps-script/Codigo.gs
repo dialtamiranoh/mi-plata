@@ -158,6 +158,12 @@ function cargar() {
   try { registrarHistorial(false); } catch (e) { Logger.log('Historial: ' + e); }
   try { asegurarTriggers(false); } catch (e) { Logger.log('Triggers: ' + e); }
   const props = PropertiesService.getScriptProperties();
+  // Una sola vez: los movimientos antiguos tienen el link web de Gmail, que en el iPhone no abre el correo.
+  // repararLinks les pone el link a la app Mail (con el Message-ID del correo).
+  if (props.getProperty('links_mail') !== '1') {
+    const lk = LockService.getScriptLock();
+    if (lk.tryLock(20000)) { try { repararLinks(); props.setProperty('links_mail', '1'); } catch (e) { Logger.log('Links: ' + e); } finally { lk.releaseLock(); } }
+  }
   const desde = Number(props.getProperty('desde')) || Math.floor(Date.now() / 1000) - 2 * 86400;
   cargarDesde(desde, false);
 }
