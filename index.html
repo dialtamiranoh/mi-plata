@@ -410,7 +410,7 @@
 
   // Auto-actualización: el ícono de la pantalla de inicio guarda su propia copia de la página.
   // Al abrir, compara esta versión con la publicada en GitHub y, si cambió, recarga sin caché.
-  var VERSION = '2027-01-01.1';
+  var VERSION = '2027-01-01.2';
   function revisarVersion() {
     fetch('index.html?nocache=' + Date.now(), { cache: 'no-store' }).then(function (r) { return r.text(); }).then(function (t) {
       var m = t.match(/var VERSION = '([^']+)'/);
@@ -535,7 +535,7 @@
     $('cats').innerHTML = '<div class="label" style="margin-bottom:8px">Gastado contra plan del mes (la raya es el plan)</div>' + cats.map(function (c) {
       var over = c.gastado > c.plan, base = Math.max(c.plan, c.gastado, 1), w = Math.min(100, c.gastado / base * 100), mk = c.plan / base * 100;
       var col = !c.plan ? 'var(--orange)' : over ? 'var(--red)' : 'var(--green)';
-      var txt = money(c.gastado) + (c.plan ? ' de ' + money(c.plan) : ', sin plan');
+      var txt = money(c.gastado) + (c.plan ? ' de ' + money(c.plan) : c.cat === 'Sin categoría' ? ', revisar' : ', cuenta en Discrecional');
       return '<div class="cat"><div class="top"><span>' + esc(c.cat) + (over && c.plan ? ' <span class="rojo">+' + money(c.gastado - c.plan) + '</span>' : '') + '</span><b>' + txt + '</b></div>' +
         '<div class="track"><div class="fill" style="width:' + w.toFixed(1) + '%;background:' + col + '"></div>' + (c.plan ? '<div class="mark" style="left:calc(' + mk.toFixed(1) + '% - 1px)"></div>' : '') + '</div></div>';
     }).join('');
@@ -700,7 +700,7 @@
     $('pTitulo').textContent = nom;
     $('pLabel').textContent = t > 0 ? 'Le transfieres a ' + nom : t < 0 ? nom + ' te debe' : 'Cuentas al día';
     $('pMonto').textContent = money(Math.abs(t)); $('pMonto').className = 'hero ' + (t < 0 ? 'verde' : '');
-    $('pDetalle').textContent = 'Tu bolsa ' + money(d.comp_total_yo) + ', la de ' + nom + ' ' + money(d.comp_total_ella) + '. Cuando llegue la transferencia por este monto, queda como Ajuste familiar y se salda sola.';
+    $('pDetalle').textContent = 'Tu bolsa ' + money(d.comp_total_yo) + ', la de ' + nom + ' ' + money(d.comp_total_ella) + '. Cuando llegue la transferencia por este monto, queda como Ajuste compartido y se salda sola.';
     var bs = $('segBolsa').children; bs[0].textContent = 'Pagué yo (' + yo.length + ')'; bs[1].textContent = 'Pagó ' + nom + ' (' + ella.length + ')';
     var lista = bolsa === 'yo' ? yo : ella, total = bolsa === 'yo' ? d.comp_total_yo : d.comp_total_ella;
     var deb = lista.reduce(function (a, c) { return a + (c.debe || 0); }, 0);
@@ -713,7 +713,7 @@
     $('pAgregar').textContent = 'Agregar un gasto de ' + nom; $('seT').textContent = 'Gasto de ' + nom;
     $('pSaldar').disabled = !yo.length && !ella.length;
     $('pSaldar').textContent = t > 0 ? 'Ya transferí: saldar cuentas' : t < 0 ? 'Ya me transfirió: saldar cuentas' : 'Saldar cuentas';
-    llenarCats($('eCat'), d.categorias || [], '', CN('Alimentacion'));
+    llenarCats($('eCat'), d.categorias || [], '<option value="">Elige una categoría</option>', '');
   }
   $('segBolsa').addEventListener('click', function (e) {
     var b = e.target.closest('button'); if (!b) return; bolsa = b.dataset.b;
@@ -738,7 +738,7 @@
   $('pAgregar').onclick = function () { abrirSheet('sheetElla'); };
   $('eGo').onclick = function () {
     var body = { accion: 'gastoPareja', monto: num($('eMonto').value), desc: $('eDesc').value.trim(), categoria: $('eCat').value, pct: pct };
-    if (!body.monto) return toast('Falta el monto'); if (!body.desc) return toast('Falta la descripción');
+    if (!body.monto) return toast('Falta el monto'); if (!body.desc) return toast('Falta la descripción'); if (!body.categoria) return toast('Elige una categoría');
     $('eGo').disabled = true;
     accion(body, 'Gasto agregado').then(function () { $('eMonto').value = ''; $('eDesc').value = ''; $('eCalc').textContent = ''; $('eGo').disabled = false; cerrarSheets(); });
   };
@@ -827,7 +827,9 @@
   function listaPropias(d) {
     var ps = d.propias || [];
     $('propias').innerHTML = (d.cats_fijas || []).map(function (x, i) {
-      return '<button class="cell" data-fija="' + i + '"><span class="grow">' + esc(x.nombre) + '<span class="sub">Fija' + (x.nombre !== x.original ? ', antes ' + esc(x.original) : '') + '</span></span>' + CHEV + '</button>';
+      return x.editable
+        ? '<button class="cell" data-fija="' + i + '"><span class="grow">' + esc(x.nombre) + '<span class="sub">Fija, se puede renombrar</span></span>' + CHEV + '</button>'
+        : '<div class="cell"><span class="grow">' + esc(x.nombre) + '<span class="sub">Fija, con lógica en el sistema</span></span></div>';
     }).join('') + ps.map(function (x, i) {
       return '<button class="cell" data-prop="' + i + '"><span class="grow">' + esc(x.nombre) + '<span class="sub">' + (x.tipo === 'cuota' ? 'Cuota o deuda' : 'Gasto del mes') + ', ' + money(x.plan) + ' al mes' + (x.formula ? ' (fórmula)' : '') + '</span></span>' + CHEV + '</button>';
     }).join('') + '<button class="cell" id="propNueva"><span class="grow" style="color:var(--accent)">Nueva categoría</span></button>';
@@ -841,7 +843,7 @@
   });
   function tipoCat(t) {
     [].forEach.call($('cTipo').children, function (b) { b.classList.toggle('on', b.dataset.t === t); });
-    if (catEdit && catEdit.fija) { $('cNota').textContent = 'Es una categoría fija: su presupuesto sale de la hoja Supuestos. Al cambiar el nombre se actualiza en toda la planilla: movimientos, Resumen, Calendario, reglas y bolsas.'; return; }
+    if (catEdit && catEdit.fija) { $('cNota').textContent = 'Es una categoría fija: su presupuesto sale de Resumen Mes. Al cambiar el nombre cambia en toda la planilla (movimientos, Resumen, Calendario, reglas y bolsas) y el nombre anterior desaparece.'; return; }
     $('cNota').textContent = (catEdit && catEdit.formula ? 'Este presupuesto lo calcula una fórmula de la planilla: si lo cambias aquí queda fijo. ' : '') + (catEdit ? 'Al cambiar el nombre se actualizan todos sus movimientos. ' : '') + (t === 'cuota'
       ? 'Una cuota o pago de deuda (como el CAE): se espera una vez al mes y no cuenta en tu límite diario. Pon el monto real de la cuota.'
       : 'Un gasto del día a día con su propio presupuesto. Ese presupuesto sale de Discrecional, para que el plan siga igual, y cuenta en tu límite diario y en las alertas.');
@@ -940,14 +942,13 @@
   // ---------- Movimientos: búsqueda, filtro Hoy / Semana / Mes / Todo, dudosos arriba, deslizar para acciones ----------
   var filtroMov = 'mes', DIAS = ['dom', 'lun', 'mar', 'mié', 'jue', 'vie', 'sáb'], DIAS_L = ['domingo', 'lunes', 'martes', 'miércoles', 'jueves', 'viernes', 'sábado'];
   var MESES = ['enero', 'febrero', 'marzo', 'abril', 'mayo', 'junio', 'julio', 'agosto', 'septiembre', 'octubre', 'noviembre', 'diciembre'];
-  var NO_COMP = ['Deuda', 'Ingreso', 'Ahorro', 'Educacion', 'Ajuste familiar'];
-  // Nombre actual de una categoría fija (se pueden renombrar)
-  function CN(c) { var f = ((data && data.cats_fijas) || []).filter(function (x) { return x.original === c; })[0]; return f ? f.nombre : c; }
+  // No se comparten: pagos a deudas, ingresos, el ajuste y las categorías propias de tipo cuota (Educacion, Ahorro, CAE)
+  var noComp = function (c) { return ['Deuda', 'Ingreso', 'Ajuste compartido'].indexOf(c) >= 0 || ((data && data.propias) || []).some(function (x) { return x.nombre === c && x.tipo === 'cuota'; }); };
   var ICO_P = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="8" cy="9" r="3"/><circle cx="16" cy="9" r="3"/><path d="M3 19c.6-2.8 2.6-4 5-4s4.4 1.2 5 4M13 19c.6-2.8 2.6-4 5-4"/></svg>';
   var ICO_C = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4 7h16M4 12h10M4 17h6"/></svg>';
   var sinT = function (x) { return String(x || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase(); };
-  var esIngreso = function (m) { return m.cat === CN('Ingreso') || m.medio === 'Transferencia recibida'; };
-  var puedeCompartir = function (m) { return !esIngreso(m) && m.id && m.monto && NO_COMP.map(CN).indexOf(m.cat) < 0; };
+  var esIngreso = function (m) { return m.cat === 'Ingreso' || m.medio === 'Transferencia recibida'; };
+  var puedeCompartir = function (m) { return !esIngreso(m) && m.id && m.monto && !noComp(m.cat); };
   function movPorFila(f) { return (data && data.movimientos || []).filter(function (m) { return m.fila === f; })[0]; }
 
   function filaMov(m) {
@@ -1109,10 +1110,10 @@
     };
   }
 
-  // Categoría Pareja: el gasto entra a tu bolsa compartida con el % elegido
+  // Categoría Compartido: el gasto entra a tu bolsa compartida con el % elegido
   var rPct = 50;
   function rPareja() {
-    var es = $('rCat').value === CN('Pareja'), nom = (data && data.pareja) || 'la otra persona';
+    var es = $('rCat').value === 'Compartido', nom = (data && data.pareja) || 'la otra persona';
     $('rParejaBox').classList.toggle('hidden', !es);
     if (!es) return;
     $('rPctLabel').textContent = 'Parte que le corresponde a ' + nom;
@@ -1130,7 +1131,7 @@
   $('rGo').onclick = function () {
     var on = $('rMedio').querySelector('.on');
     var body = { accion: 'agregar', monto: num($('rMonto').value), desc: $('rDesc').value.trim(), medio: on ? on.dataset.m : 'Efectivo', categoria: $('rCat').value };
-    if (body.categoria === CN('Pareja')) body.pct = rPct;
+    if (body.categoria === 'Compartido') body.pct = rPct;
     if (!body.monto) return toast('Falta el monto');
     if (!body.desc) return toast('Falta la descripción');
     $('rGo').disabled = true;

@@ -59,30 +59,47 @@ App web personal para salir de deudas sin generar deuda nueva, sabiendo en todo 
 
 ### Categorías
 
-Vivienda, Bodega, Alimentacion, Delivery, Transporte, Farmacia, Salud, Educacion, Deuda, Teléfono, Suscripcion, Pareja, Ajuste familiar, Peluquería, Discrecional, Efectivo, Otro, Ingreso, Ahorro, **Sin categoría**.
+**Fijas** (filas de Resumen Mes A8:A24, más Ajuste compartido e Ingreso; su presupuesto sale de Plan 2027 o se escribe en Resumen Mes columna C):
 
-- Lo que ninguna regla reconoce queda "Sin categoría", llega un correo de aviso y aparece arriba en la pestaña Movimientos.
-- Las transferencias a la pareja por el monto del arriendo o del internet se clasifican como Vivienda; el resto, Pareja.
+| Categoría | Qué es | Lógica en el sistema |
+|---|---|---|
+| Vivienda | Arriendo | Transferencia a la pareja entre arriendo_min y arriendo_max |
+| Servicios Basicos | Internet, luz, agua, gas de la casa | Transferencia por el monto de `internet`; reglas ENEL, Aguas Andinas, Metrogas, etc. |
+| Alimentacion | Supermercado, feria, verduras | Solo reglas |
+| Delivery | Pedidos de comida por app | Solo reglas |
+| Restaurant | Salidas a comer en locales | Solo reglas |
+| Bodega, Transporte, Farmacia, Salud, Teléfono, Suscripcion, Peluquería | Lo que dice su nombre | Solo reglas |
+| Compartido | Gasto mío que se divide con la pareja | Entra solo a la bolsa "Pagué yo" |
+| Ajuste compartido | Transferencia que salda las bolsas | Salda las bolsas; lo recibido resta |
+| Deuda | Pagos a tarjetas, Línea y consumo | Reconoce los pagos del plan; no es gasto de vida |
+| Ingreso | Plata recibida | Compensa el límite diario; no es gasto |
+| Efectivo | Giros en cajero | Asignada sola a los giros |
+| Discrecional | Lo que sobra para hacer cosas en el mes | Su presupuesto se recalcula (ver abajo); efectivo registrado sin categoría y transferencias menores a $1.000 caen aquí |
+
+- **Discrecional = lo que sobra**: Resumen Mes C21 = gastos de vida del plan (Plan 2027 B5) menos el presupuesto de todas las demás categorías de gasto de vida y de las propias de tipo "Gasto del mes". Si le das presupuesto a Restaurant o Delivery, o creas una categoría de gasto, Discrecional baja en ese monto y el plan no cambia.
+- Las categorías de gasto con presupuesto 0 (Delivery, Transporte, Restaurant, Efectivo, Salud) cuentan dentro de la bolsa de Discrecional: en la app dicen "cuenta en Discrecional".
+- Las 8 con lógica (Vivienda, Servicios Basicos, Deuda, Compartido, Ajuste compartido, Efectivo, Ingreso, Discrecional) no se renombran desde la app (`CON_LOGICA` en el código). El resto de las fijas se renombra de verdad: cambia en toda la planilla y el nombre anterior desaparece. No hay tabla de nombres ni categorías proxy.
+- Lo que ninguna regla reconoce queda "Sin categoría", se pinta naranjo en Movimientos, llega un correo de aviso y aparece en "Para revisar" de la pestaña Movimientos.
 - Una corrección manual de categoría nunca se sobrescribe.
-- **Categorías propias**: desde cualquier selector de categoría de la app (Registrar, detalle del movimiento, gasto de la pareja) la opción "+ Nueva categoría" pide nombre, presupuesto mensual y tipo. Se guardan en la hoja Config, columnas H (nombre), I (presupuesto, puede ser fórmula) y J (tipo), y se agregan a la lista de la columna Categoría de Movimientos (API `categoria`: nombre, plan, tipo `gasto` o `cuota`). Cada una aparece como una categoría más en "Dónde te desvías" con su gasto y su presupuesto, y suma en el TOTAL de Resumen Mes.
-  - **Gasto del mes**: se reparte parejo en el ciclo, cuenta en el límite diario y en las alertas. Su presupuesto **sale de Discrecional** (Resumen Mes C21 descuenta la suma), para que el plan no cambie.
-  - **Cuota o deuda**: se espera el día 1 del ciclo y no es gasto de vida (como Educacion y Deuda): no cuenta en el límite diario.
-  - **Editar**: en Saldos, sección Categorías, se puede editar cualquier categoría (API `editarCategoria`: nombre, nuevo, y en las propias plan opcional y tipo). En las propias: nombre, presupuesto y tipo; si el presupuesto no se toca, una fórmula en Config se conserva. En las fijas: solo el nombre (su presupuesto sale de Supuestos). Al cambiar el nombre se renombra en toda la planilla: movimientos (columna G), Resumen Mes (columna A), Calendario, reglas de Config, bolsas compartidas y las fórmulas que la nombran entre comillas. "Sin categoría" no se renombra.
-  - **Nombres de las fijas**: el código usa siempre el nombre original; el nombre actual se guarda en Config, columnas L (original) y M (nombre actual), y se traduce con `N(original)` en el script y `CN(original)` en la app.
+
+**Propias** (hoja Config, columnas H nombre, I presupuesto mensual, puede ser fórmula, y J tipo): se crean desde cualquier selector de categoría con "+ Nueva categoría" (API `categoria`: nombre, plan, tipo `gasto` o `cuota`) y se editan en Saldos, sección Categorías (API `editarCategoria`). Aparecen como una categoría más en "Dónde te desvías" y suman en el TOTAL de Resumen Mes.
+- **Gasto del mes**: se reparte parejo en el ciclo, cuenta en el límite diario y en las alertas; su presupuesto sale de Discrecional.
+- **Cuota o deuda**: se espera el día 1 del ciclo, no es gasto de vida, no cuenta en el límite diario y no se comparte.
+- Renombrar una propia cambia su nombre en Config, movimientos, reglas, bolsas y fórmulas. Si el presupuesto no se toca, una fórmula se conserva.
 
 ### Cuentas compartidas con la pareja
 
 - Dos bolsas en la hoja **Compartidos**: **"Pagué yo"** (ella me debe su parte) y **"Pagó ella"** (yo le debo mi parte). Cada gasto guarda el monto total y el % que le corresponde a la otra persona (50% por defecto).
 - **Transferencia = lo que le debo − lo que me debe.** Si es negativo, ella me debe.
-- **Categoría "Pareja" = gasto mío que se divide**: entra sola a "Pagué yo" al 50%. Si se quita de la bolsa queda "Excluido" y no vuelve a entrar.
-- Al registrar con categoría Pareja se elige el %; al compartir un movimiento se puede indicar el **monto a dividir** cuando parte del gasto es solo mío. El movimiento nunca se duplica.
-- **Ajuste familiar automático**: si llega una transferencia por el monto calculado (tolerancia $10), queda como "Ajuste familiar" y las bolsas se saldan solas. También hay un botón para saldar a mano.
+- **Categoría "Compartido" = gasto mío que se divide**: entra sola a "Pagué yo" al 50%. Si se quita de la bolsa queda "Excluido" y no vuelve a entrar.
+- Al registrar con categoría Compartido se elige el %; al compartir un movimiento se puede indicar el **monto a dividir** cuando parte del gasto es solo mío. El movimiento nunca se duplica.
+- **Ajuste compartido automático**: si llega una transferencia por el monto calculado (tolerancia $10), queda como "Ajuste compartido" y las bolsas se saldan solas. También hay un botón para saldar a mano.
 
 ## API (Apps Script)
 
 - `GET ?k=CLAVE` → resumen: valores del widget, gastos sin categoría, plan vs real, curvas de deuda, cuentas compartidas.
 - `POST {k, accion, ...}` con `Content-Type: text/plain`:
-  - `agregar`: monto, desc, medio, categoria (opcional), pct (con categoría Pareja).
+  - `agregar`: monto, desc, medio, categoria (opcional), pct (con categoría Compartido).
   - `categorizar`: fila, desc, categoria (cualquier movimiento).
   - `saldos`: cuenta, linea, visa, visaUsd, cmr.
   - `compartir`: mov, pct, base (opcional). `descompartir`: id o mov. `gastoPareja`: monto, desc, categoria, pct. `saldar`.
@@ -93,7 +110,7 @@ Vivienda, Bodega, Alimentacion, Delivery, Transporte, Farmacia, Salud, Educacion
 Diseño según las Human Interface Guidelines de Apple: títulos grandes que se reducen al hacer scroll, listas agrupadas, controles segmentados, hojas modales y alertas del sistema.
 
 1. **Inicio**: hoy puedes gastar (o cuánto compensar, con una hoja para registrar el ingreso), plata propia, ¿puedo comprarlo?, pagos del plan, por pagar, plan para salir de deudas, gasto vs presupuesto y dónde te desvías.
-2. **Registrar**: monto, descripción, categoría, medio; con Pareja, el %.
+2. **Registrar**: monto, descripción, categoría, medio; con Compartido, el %.
 3. **Movimientos**: buscador, filtro Hoy, Semana, Mes o Todo, dudosos arriba; deslizar una fila para compartir o cambiar la categoría; tocarla abre el detalle.
 4. **Detalle**: categoría y mes del presupuesto editables, compartir con la pareja (monto a dividir y %), link al correo.
 5. **Pareja**: quién debe a quién, las dos bolsas, agregar un gasto de ella y saldar con confirmación.
