@@ -59,7 +59,7 @@ App web personal para salir de deudas sin generar deuda nueva, sabiendo en todo 
 
 ### Categorías
 
-**Fijas** (filas de Resumen Mes A8:A24, más Ajuste compartido e Ingreso; su presupuesto sale de Plan 2027 o se escribe en Resumen Mes columna C):
+**Fijas** (filas de Resumen Mes A8:A24, más Ingreso; su presupuesto sale de Plan 2027 o se escribe en Resumen Mes columna C):
 
 | Categoría | Qué es | Lógica en el sistema |
 |---|---|---|
@@ -69,8 +69,7 @@ App web personal para salir de deudas sin generar deuda nueva, sabiendo en todo 
 | Delivery | Pedidos de comida por app | Solo reglas |
 | Restaurant | Salidas a comer en locales | Solo reglas |
 | Bodega, Transporte, Farmacia, Salud, Teléfono, Suscripcion, Peluquería | Lo que dice su nombre | Solo reglas |
-| Compartido | Gasto mío que se divide con la pareja | Entra solo a la bolsa "Pagué yo" |
-| Ajuste compartido | Transferencia que salda las bolsas | Salda las bolsas; lo recibido resta |
+| Ajuste compartido | Transferencia que salda las bolsas (presupuesto: "Ajuste con la pareja" del plan) | Salda las bolsas; lo recibido resta. Fila propia en Resumen Mes |
 | Deuda | Pagos a tarjetas, Línea y consumo | Reconoce los pagos del plan; no es gasto de vida |
 | Ingreso | Plata recibida | Compensa el límite diario; no es gasto |
 | Efectivo | Giros en cajero | Asignada sola a los giros |
@@ -79,7 +78,7 @@ App web personal para salir de deudas sin generar deuda nueva, sabiendo en todo 
 - **Tope del plan y presupuestos**: todas las categorías de gasto de vida tienen presupuesto propio y entran en el plan. El tope es el gasto de vida del plan (Plan 2027 B5, hoy $1.093.599), lo que permite salir de deudas a tiempo: pagar la deuda y las cuotas es la prioridad. Resumen Mes B34 (tope), B35 (asignado: filas de gasto de vida más propias de tipo Gasto del mes) y B36 (sin asignar). Subir un presupuesto, fijo o propio, solo se puede hasta lo que queda sin asignar; si no cabe, hay que bajar otro primero (la API responde el error). Discrecional es una categoría más, para gastos no planificados sin categoría específica, con presupuesto propio (ya no es el resto).
 - Los presupuestos se editan en la app desde "Dónde te desvías" (tocar la categoría) o en Saldos, sección Categorías (API `editarCategoria` con `plan`). En las fijas el monto queda en Resumen Mes columna C (reemplaza la fórmula). El de Deuda lo calcula el plan y no se edita.
 - Una categoría con presupuesto 0 y gastos dice "sin presupuesto" en la app.
-- Las 8 con lógica (Vivienda, Servicios Basicos, Deuda, Compartido, Ajuste compartido, Efectivo, Ingreso, Discrecional) no se renombran desde la app (`CON_LOGICA` en el código). El resto de las fijas se renombra de verdad: cambia en toda la planilla y el nombre anterior desaparece. No hay tabla de nombres ni categorías proxy.
+- Las 7 con lógica (Vivienda, Servicios Basicos, Deuda, Ajuste compartido, Efectivo, Ingreso, Discrecional) no se renombran desde la app (`CON_LOGICA` en el código). El resto de las fijas se renombra de verdad: cambia en toda la planilla y el nombre anterior desaparece. No hay tabla de nombres ni categorías proxy.
 - Lo que ninguna regla reconoce queda "Sin categoría", se pinta naranjo en Movimientos, llega un correo de aviso y aparece en "Para revisar" de la pestaña Movimientos.
 - Una corrección manual de categoría nunca se sobrescribe.
 
@@ -92,15 +91,15 @@ App web personal para salir de deudas sin generar deuda nueva, sabiendo en todo 
 
 - Dos bolsas en la hoja **Compartidos**: **"Pagué yo"** (ella me debe su parte) y **"Pagó ella"** (yo le debo mi parte). Cada gasto guarda el monto total y el % que le corresponde a la otra persona (50% por defecto).
 - **Transferencia = lo que le debo − lo que me debe.** Si es negativo, ella me debe.
-- **Categoría "Compartido" = gasto mío que se divide**: entra sola a "Pagué yo" al 50%. Si se quita de la bolsa queda "Excluido" y no vuelve a entrar.
-- Al registrar con categoría Compartido se elige el %; al compartir un movimiento se puede indicar el **monto a dividir** cuando parte del gasto es solo mío. El movimiento nunca se duplica.
+- **Compartir es una marca, no una categoría**: cualquier gasto, con su categoría real, se comparte desde el detalle del movimiento (interruptor "Compartir este gasto") o al registrarlo (interruptor "Compartir con" y el %). La bolsa guarda la categoría del movimiento y la actualiza si se recategoriza. No hay sincronización automática por categoría.
+- Al registrar, el interruptor "Compartir con" y el %; al compartir un movimiento se puede indicar el **monto a dividir** cuando parte del gasto es solo mío. El movimiento nunca se duplica.
 - **Ajuste compartido automático**: si llega una transferencia por el monto calculado (tolerancia $10), queda como "Ajuste compartido" y las bolsas se saldan solas. También hay un botón para saldar a mano.
 
 ## API (Apps Script)
 
 - `GET ?k=CLAVE` → resumen: valores del widget, gastos sin categoría, plan vs real, curvas de deuda, cuentas compartidas.
 - `POST {k, accion, ...}` con `Content-Type: text/plain`:
-  - `agregar`: monto, desc, medio, categoria (opcional), pct (con categoría Compartido).
+  - `agregar`: monto, desc, medio, categoria (opcional), compartir y pct.
   - `categorizar`: fila, desc, categoria (cualquier movimiento).
   - `saldos`: cuenta, linea, visa, visaUsd, cmr.
   - `compartir`: mov, pct, base (opcional). `descompartir`: id o mov. `gastoPareja`: monto, desc, categoria, pct. `saldar`.
@@ -111,7 +110,7 @@ App web personal para salir de deudas sin generar deuda nueva, sabiendo en todo 
 Diseño según las Human Interface Guidelines de Apple: títulos grandes que se reducen al hacer scroll, listas agrupadas, controles segmentados, hojas modales y alertas del sistema.
 
 1. **Inicio**: hoy puedes gastar (o cuánto compensar, con una hoja para registrar el ingreso), plata propia, ¿puedo comprarlo?, pagos del plan, por pagar, plan para salir de deudas, gasto vs presupuesto y dónde te desvías.
-2. **Registrar**: monto, descripción, categoría, medio; con Compartido, el %.
+2. **Registrar**: monto, descripción, categoría, medio; interruptor Compartir y el %.
 3. **Movimientos**: buscador, filtro Hoy, Semana, Mes o Todo, dudosos arriba; deslizar una fila para compartir o cambiar la categoría; tocarla abre el detalle.
 4. **Detalle**: categoría y mes del presupuesto editables, compartir con la pareja (monto a dividir y %), link al correo.
 5. **Pareja**: quién debe a quién, las dos bolsas, agregar un gasto de ella y saldar con confirmación.

@@ -274,6 +274,7 @@
     </div>
     <h2>Medio de pago</h2>
     <div class="chips" id="rMedio" style="margin:0 4px"></div>
+    <div class="group" style="margin-top:var(--space-5)"><div class="cell"><span class="grow" id="rCompLabel">Compartir este gasto</span><button type="button" class="toggle" role="switch" aria-checked="false" id="rComp" aria-label="Compartir este gasto"></button></div></div>
     <div id="rParejaBox" class="hidden">
       <h2 id="rPctLabel">Parte de la otra persona</h2>
       <div class="seg" id="rPct" style="margin:0"><button type="button" data-p="30">30%</button><button type="button" class="on" data-p="50">50%</button><button type="button" data-p="70">70%</button><button type="button" data-p="100">100%</button></div>
@@ -410,7 +411,7 @@
 
   // Auto-actualización: el ícono de la pantalla de inicio guarda su propia copia de la página.
   // Al abrir, compara esta versión con la publicada en GitHub y, si cambió, recarga sin caché.
-  var VERSION = '2027-01-02.2';
+  var VERSION = '2027-01-02.3';
   function revisarVersion() {
     fetch('index.html?nocache=' + Date.now(), { cache: 'no-store' }).then(function (r) { return r.text(); }).then(function (t) {
       var m = t.match(/var VERSION = '([^']+)'/);
@@ -1146,10 +1147,12 @@
     };
   }
 
-  // Categoría Compartido: el gasto entra a tu bolsa compartida con el % elegido
+  // Compartir no es una categoría: es una marca. Con el interruptor encendido, el gasto entra a tu bolsa con el % elegido
   var rPct = 50;
+  $('rComp').onclick = function () { this.setAttribute('aria-checked', this.getAttribute('aria-checked') === 'true' ? 'false' : 'true'); rPareja(); };
   function rPareja() {
-    var es = $('rCat').value === 'Compartido', nom = (data && data.pareja) || 'la otra persona';
+    var es = $('rComp').getAttribute('aria-checked') === 'true', nom = (data && data.pareja) || 'la otra persona';
+    $('rCompLabel').textContent = 'Compartir con ' + nom;
     $('rParejaBox').classList.toggle('hidden', !es);
     if (!es) return;
     $('rPctLabel').textContent = 'Parte que le corresponde a ' + nom;
@@ -1167,13 +1170,13 @@
   $('rGo').onclick = function () {
     var on = $('rMedio').querySelector('.on');
     var body = { accion: 'agregar', monto: num($('rMonto').value), desc: $('rDesc').value.trim(), medio: on ? on.dataset.m : 'Efectivo', categoria: $('rCat').value };
-    if (body.categoria === 'Compartido') body.pct = rPct;
+    if ($('rComp').getAttribute('aria-checked') === 'true') { body.compartir = true; body.pct = rPct; }
     if (!body.monto) return toast('Falta el monto');
     if (!body.desc) return toast('Falta la descripción');
     $('rGo').disabled = true;
     api(body).then(function (r) {
       if (r.error) throw new Error(r.error);
-      toast(r.bolsa ? 'Guardado: a tu bolsa, te deben ' + money(r.bolsa) : 'Guardado en ' + r.categoria); $('rMonto').value = ''; $('rDesc').value = ''; $('rCat').value = ''; rPareja();
+      toast(r.bolsa ? 'Guardado: a tu bolsa, te deben ' + money(r.bolsa) : 'Guardado en ' + r.categoria); $('rMonto').value = ''; $('rDesc').value = ''; $('rCat').value = ''; $('rComp').setAttribute('aria-checked', 'false'); rPareja();
       return cargar(true);
     }).catch(function (e) { toast(e.message); }).then(function () { $('rGo').disabled = false; });
   };

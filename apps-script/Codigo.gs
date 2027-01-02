@@ -420,7 +420,7 @@ function categorizar(x) {
     if (esArriendo(x.monto)) return 'Vivienda';
     if (x.monto === config().internet) return 'Servicios Basicos';
     if (x.monto !== '' && x.monto <= 1000) return 'Discrecional';
-    return 'Compartido';
+    return SIN_CATEGORIA;   // ajuste de cuentas o luz: lo reconoce conciliarAjuste o se asigna a mano
   }
   for (const [p, c] of reglas()) if (p.test(d)) return c;
   return SIN_CATEGORIA;   // ninguna regla calzó: queda para asignar a mano
@@ -433,7 +433,7 @@ function nota(x, cat) {
   if (d.indexOf(nombreParejaUp()) >= 0) {
     if (esArriendo(x.monto)) return 'Arriendo';
     if (x.monto === config().internet) return 'Internet';
-    if (cat === 'Compartido') return 'Ajuste o luz: revisar';
+    if (cat === SIN_CATEGORIA) return 'Ajuste o luz: revisar';
   }
   if (/FINTOC|VENTIPAY|FLOID|KHIPU|ETPAY/.test(d)) return 'Pago via pasarela: revisar a que corresponde';
   if (cat === SIN_CATEGORIA) return 'Asignar categoría a mano';
@@ -489,9 +489,9 @@ function abrirEnMail(id, g, t) {
 // GET  ?k=CLAVE            -> resumen (hoja Widget + gastos sin categoría)
 // POST {k, accion, ...}    -> agregar | categorizar | saldos   (cuerpo JSON enviado como texto)
 // Categorías con lógica en el código: no se renombran desde la app (el resto sí, de verdad, en toda la planilla)
-const CON_LOGICA = ['Vivienda', 'Servicios Basicos', 'Deuda', 'Compartido', 'Ajuste compartido', 'Efectivo', 'Ingreso', 'Discrecional'];
+const CON_LOGICA = ['Vivienda', 'Servicios Basicos', 'Deuda', 'Ajuste compartido', 'Efectivo', 'Ingreso', 'Discrecional'];
 // Fijas que no tienen fila en Resumen Mes
-const FIJAS_SIN_PRESUPUESTO = ['Ajuste compartido', 'Ingreso'];
+const FIJAS_SIN_PRESUPUESTO = ['Ingreso'];
 // Todas las categorías: las fijas (filas de Resumen Mes) más las propias de la hoja Config
 function categorias() { return (config().fijas || []).concat((config().propias || []).map(x => x.nombre)); }
 const esFija = c => (config().fijas || []).indexOf(c) >= 0;
@@ -627,8 +627,6 @@ function resumen() {
   d.sin_categoria_lista = pend.slice(-30).reverse();
   Object.assign(d, listaMovimientos(ss));
   Object.assign(d, planVsReal(ss));
-  const lk = LockService.getScriptLock();
-  if (lk.tryLock(5000)) { try { sincronizarPareja(ss); } catch (e) { Logger.log('Pareja: ' + e); } finally { lk.releaseLock(); } }
   Object.assign(d, resumenCompartidos(ss));
   d.categorias = categorias(); d.medios = config().medios;
   d.propias = propiasParaApp();
@@ -997,32 +995,13 @@ function esMovDePareja(m) {
   return /^Transferencia/.test(m.medio) && sinTildes(m.desc).toUpperCase().indexOf(sinTildes(config().pareja).toUpperCase()) >= 0;
 }
 
-// Un gasto mío con categoría "Compartido" entra solo a la bolsa "Pagué yo" (50%), una vez.
-// Si lo quitas de la bolsa en la app queda "Excluido" y no vuelve a entrar.
-const PCT_PAREJA = 50, DIAS_PAREJA = 60;
-function sincronizarPareja(ss) {
-  ss = ss || SpreadsheetApp.openById(SPREADSHEET_ID);
-  const comp = leerComp(ss), ya = new Set(comp.filter(c => c.mov).map(c => c.mov));
-  const limite = new Date(Date.now() - DIAS_PAREJA * 86400000), hoja = ss.getSheetByName(HOJA), nuevos = [];
-  movimientosConId(ss).forEach(m => {
-    if (m.cat !== 'Compartido' || !(m.monto > 0) || !(m.f >= limite) || esMovDePareja(m)) return;
-    if (!m.id) m.id = 'fila-' + m.fila + '-' + m.f.getTime();
-    if (ya.has(m.id)) return;
-    if (!m.tieneJ && !/^fila-/.test(m.id)) hoja.getRange(m.fila, 10).setValue(m.id);   // deja el ID para no repetir
-    ya.add(m.id);
-    nuevos.push(['c-' + Date.now() + '-' + m.fila, m.f, 'Yo', m.desc + (m.nota ? ', ' + m.nota : ''), m.monto, PCT_PAREJA,
-      Math.round(m.monto * PCT_PAREJA / 100), 'Compartido', m.id, 'Pendiente', '']);
-  });
-  if (nuevos.length) { const h = hojaComp(ss); h.getRange(h.getLastRow() + 1, 1, nuevos.length, 11).setValues(nuevos); }
-  return nuevos.length;
-}
+// Compartir es una marca del movimiento, no una categoría: se comparte desde la app (Registrar o detalle del movimiento).
 
 // Si llega una transferencia a la pareja (o un depósito de ella) por el monto que calcula la app, es el ajuste de cuentas:
 // la fila queda como "Ajuste compartido" y las bolsas se saldan solas.
 const TOL_AJUSTE = 10;
 function conciliarAjuste(filas) {
   const ss = SpreadsheetApp.openById(SPREADSHEET_ID);
-  try { sincronizarPareja(ss); } catch (e) { Logger.log('Pareja: ' + e); }
   const t = resumenCompartidos(ss).comp_transferir;
   if (!t) return false;
   const nombre = sinTildes(config().pareja).toUpperCase();
@@ -1115,17 +1094,17 @@ function agregarManual(b) {
   try { adelantarFijos([fila]); } catch (e) { Logger.log('Adelantar: ' + e); }
   const hoja = SpreadsheetApp.openById(SPREADSHEET_ID).getSheetByName(HOJA);
   hoja.getRange(hoja.getLastRow() + 1, 1, 1, 10).setValues([fila]);
-  // Categoría Compartido: entra de una vez a "Pagué yo" con el % elegido en la app (la sincronización no lo repite: mismo ID)
-  if (cat === 'Compartido' && x.tipo === 'Compra') {
+  // Compartir con la pareja (marca de Registrar, cualquier categoría): entra de una vez a "Pagué yo" con el % elegido
+  if (b.compartir && x.tipo === 'Compra') {
     const pct = pctOk(b.pct), debe = Math.round(monto * pct / 100);
-    hojaComp(SpreadsheetApp.openById(SPREADSHEET_ID)).appendRow(['c-' + f.getTime(), x.f, 'Yo', desc, monto, pct, debe, 'Compartido', fila[9], 'Pendiente', '']);
+    hojaComp(SpreadsheetApp.openById(SPREADSHEET_ID)).appendRow(['c-' + f.getTime(), x.f, 'Yo', desc, monto, pct, debe, cat, fila[9], 'Pendiente', '']);
     return { ok: true, categoria: cat, bolsa: debe };
   }
   return { ok: true, categoria: cat };
 }
 
 // Cambia la categoría de cualquier movimiento (pestaña Movimientos de la app).
-// Al revisarlo se limpia la nota de "revisar". Si deja de ser Pareja, sale de la bolsa compartida.
+// Al revisarlo se limpia la nota de "revisar".
 function categorizarFila(b) {
   const fila = Number(b.fila), cat = String(b.categoria || '');
   if (categorias().indexOf(cat) < 0) return { error: 'categoría inválida' };
@@ -1135,11 +1114,10 @@ function categorizarFila(b) {
   if (String(r[3]) !== String(b.desc)) return { error: 'esa fila cambió, actualiza la lista' };
   const nota = String(r[7] || ''), limpia = nota === 'Asignar categoría a mano' || /revisar/i.test(nota) ? '' : nota;
   hoja.getRange(fila, 7, 1, 2).setValues([[cat, limpia]]);
-  if (r[6] === 'Compartido' && cat !== 'Compartido') {
-    const id = String(r[9] || '') || idDeCelda(hoja.getRange(fila, 9).getFormula(), '');
-    const c = leerComp(ss).find(x => x.mov && x.mov === id && x.estado === 'Pendiente');
-    if (c) hojaComp(ss).getRange(c.fila, 10).setValue('Excluido');
-  }
+  // Si el gasto está en una bolsa compartida, su categoría allá también se actualiza
+  const id = String(r[9] || '') || idDeCelda(hoja.getRange(fila, 9).getFormula(), '');
+  const c = id ? leerComp(ss).find(x => x.mov && x.mov === id) : null;
+  if (c) hojaComp(ss).getRange(c.fila, 8).setValue(cat);
   return { ok: true };
 }
 
