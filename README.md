@@ -65,7 +65,7 @@ App web personal para salir de deudas sin generar deuda nueva, sabiendo en todo 
 |---|---|---|
 | Vivienda | Arriendo | Transferencia a la pareja entre arriendo_min y arriendo_max |
 | Servicios Basicos | Internet, luz, agua, gas de la casa | Transferencia por el monto de `internet`; reglas ENEL, Aguas Andinas, Metrogas, etc. |
-| Alimentacion | Supermercado, feria, verduras | Solo reglas |
+| Alimentacion | Feria, verduras y almacén (no supermercados) | Solo reglas |
 | Delivery | Pedidos de comida por app | Solo reglas |
 | Restaurant | Salidas a comer en locales | Solo reglas |
 | Bodega, Transporte, Farmacia, Salud, Teléfono, Suscripcion, Peluquería | Lo que dice su nombre | Solo reglas |
