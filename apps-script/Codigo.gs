@@ -965,11 +965,14 @@ function planVsReal(ss) {
     const kRef = mesKey(cicloDe(d.al)), pagadas = movs.filter(r => r[0] && new Date(r[0]) > d.al && (r[6] === 'Deuda' || r[6] === d.nombre || esCuotaPropia(r[6])) && d.re.test(String(r[3]))).length;
     return { plan: meses.map(k => Math.max(0, d.pendientes - Math.max(0, k - kRef)) * d.cuota), real: realHoy(Math.max(0, d.pendientes - pagadas) * d.cuota, meses) };
   };
-  const porDeuda = [
+  let porDeuda = [];
+  try {
+    porDeuda = [
     { nombre: 'Línea de Crédito', color: '#0A84FF', plan: serieK(planDeuda.linea, meses), real: realHoy(dr.linea, meses) },
     { nombre: 'TC CMR', color: '#30A14E', plan: serieK(planDeuda.cmr, meses), real: realHoy(dr.cmr, meses) },
     { nombre: 'TC Banco de Chile', color: '#FF9F0A', plan: serieK(planDeuda.visa, meses), real: realHoy(dr.visa, meses) }
   ].concat((config().enCuotas || []).map((d, i) => Object.assign({ nombre: d.nombre, color: ['#AF52DE', '#FF375F', '#8E8E93'][i % 3] }, cuotasSerie(d))));
+  } catch (e) { Logger.log('Por deuda: ' + e); }
   return {
     plan_categorias: cats, ciclo_nombre: MESES_L[kC % 12], curva_gasto: curvaGasto, curva_gasto_meses: curvaGastoMeses,
     control, pagos_plan: pagosPlan, estados: estadosParaApp(estados),
