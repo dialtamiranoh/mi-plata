@@ -164,6 +164,10 @@ function cargar() {
     const lk = LockService.getScriptLock();
     if (lk.tryLock(20000)) { try { repararLinks(); props.setProperty('links_mail', '1'); } catch (e) { Logger.log('Links: ' + e); } finally { lk.releaseLock(); } }
   }
+  if (props.getProperty('horas_ok') !== '1') {
+    const lk2 = LockService.getScriptLock();
+    if (lk2.tryLock(20000)) { try { completarHoras(); props.setProperty('horas_ok', '1'); } catch (e) { Logger.log('Horas: ' + e); } finally { lk2.releaseLock(); } }
+  }
   const desde = Number(props.getProperty('desde')) || Math.floor(Date.now() / 1000) - 2 * 86400;
   cargarDesde(desde, false);
 }
@@ -195,6 +199,7 @@ function cargarDesde(desde, soloMostrar) {
       const x = interpretar(m);
       if (!x) return;
       x.hilo = h.getId(); x.msgId = messageIdDe(m);
+      if (!x.hora) x.hora = horaDelCorreo(m.getDate(), x.f);   // algunos correos no traen la hora: se usa la de llegada
       ids.add(id);
       filas.push(armarFila(x, id));
     }));
@@ -402,6 +407,23 @@ function idDeCelda(formula, valor) {
   const hex = f.match(/#all\/([0-9a-f]{12,})/);
   if (hex) return hex[1];
   return String(valor);
+}
+
+// Hora de llegada del correo, si llegó el mismo día del movimiento (si no, se deja vacía)
+function horaDelCorreo(d, f) {
+  return d && f && Utilities.formatDate(d, TZ, 'yyyy-MM-dd') === Utilities.formatDate(new Date(f), TZ, 'yyyy-MM-dd') ? Utilities.formatDate(d, TZ, 'HH:mm') : '';
+}
+// Una sola vez: completa la hora de los movimientos que no la tienen, con la hora de llegada de su correo
+function completarHoras() {
+  const hoja = SpreadsheetApp.openById(SPREADSHEET_ID).getSheetByName(HOJA), n = hoja.getLastRow() - 1;
+  if (n < 1) return 0;
+  const v = hoja.getRange(2, 1, n, 10).getValues(); let k = 0;
+  v.forEach((r, i) => {
+    if (r[1] !== '' && r[1] !== null) return;
+    const id = String(r[9] || ''); if (!/^[0-9a-f]{12,}$/.test(id)) return;
+    try { const h = horaDelCorreo(GmailApp.getMessageById(id).getDate(), r[0]); if (h) { hoja.getRange(i + 2, 2).setValue(h); k++; } } catch (e) {}
+  });
+  return k;
 }
 
 function armarFila(x, id) {
