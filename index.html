@@ -243,8 +243,9 @@
     <h2>Plan para salir de deudas</h2>
     <div class="card">
       <div id="meta"></div>
-      <div class="seg" id="seg"><button data-r="dia">Día</button><button data-r="mes" class="on">Mes</button><button data-r="anio">Año</button></div>
-      <div class="leyenda"><span><i class="ln plan"></i>Plan</span><span><i class="ln real"></i>Real</span><span><i class="ln proy"></i>Si sigues así</span></div>
+      <div class="seg" id="seg"><button data-r="dia">Día</button><button data-r="mes" class="on">Mes</button><button data-r="anio">Año</button><button data-r="deudas">Por deuda</button></div>
+      <div class="leyenda" id="leyTotal"><span><i class="ln plan"></i>Plan</span><span><i class="ln real"></i>Real</span><span><i class="ln proy"></i>Si sigues así</span></div>
+      <div class="leyenda hidden" id="leyDeudas"></div>
       <div id="chart" class="grafico"></div>
       <p class="sub" id="chartNota"></p>
     </div>
@@ -411,7 +412,7 @@
 
   // Auto-actualización: el ícono de la pantalla de inicio guarda su propia copia de la página.
   // Al abrir, compara esta versión con la publicada en GitHub y, si cambió, recarga sin caché.
-  var VERSION = '2027-01-02.4';
+  var VERSION = '2027-01-02.5';
   function revisarVersion() {
     fetch('index.html?nocache=' + Date.now(), { cache: 'no-store' }).then(function (r) { return r.text(); }).then(function (t) {
       var m = t.match(/var VERSION = '([^']+)'/);
@@ -644,7 +645,7 @@
     if (!el.querySelector('.tip')) { var t = document.createElement('div'); t.className = 'tip hidden'; el.appendChild(t); }
     if (el._hov) return; el._hov = true;
     function mostrar(e) {
-      var c = el._c, svg = el.querySelector('svg'); if (!c || !svg) return;
+      var c = el._c, svg = el.querySelector('svg'); if (!c || !svg || resol === 'deudas') return;
       var G = geo(c), r = svg.getBoundingClientRect(), vx = (e.clientX - r.left) * G.W / r.width;
       var i = Math.round((vx - G.ml) / (G.W - G.ml - G.mr) * (G.n - 1)); i = Math.max(0, Math.min(G.n - 1, i));
       var hov = svg.querySelector('.hov'), X = G.x(i), filas = '', hay = false;
@@ -672,8 +673,58 @@
     document.addEventListener('pointerdown', function (e) { if (!el.contains(e.target)) ocultar(); });
   }
 
+  // Una línea por deuda: el plan de cada una (línea continua) y su saldo real de hoy (cuadrado)
+  function svgDeudas(c) {
+    var plano = { labels: c.labels, titulo: c.titulo, plan: [], real: [] };
+    c.series.forEach(function (s) { plano.plan = plano.plan.concat(s.plan); plano.real = plano.real.concat(s.real); });
+    var G = geo(plano), n = G.n, W = G.W, H = G.H, ml = G.ml, mr = G.mr, x = G.x, y = G.y, g = '';
+    for (var v = 0; v <= G.top + 1; v += G.paso) g += '<line x1="' + ml + '" x2="' + (W - mr) + '" y1="' + y(v) + '" y2="' + y(v) + '" stroke="var(--line)"/><text x="' + (ml - 6) + '" y="' + (y(v) + 4) + '" text-anchor="end">' + corto(v) + '</text>';
+    var cada = Math.max(1, Math.ceil(n / 6));
+    c.labels.forEach(function (l, i) {
+      if (!(i % cada === 0 || i === n - 1) || (i !== n - 1 && n - 1 - i < cada / 2)) return;
+      g += '<text x="' + (i === 0 ? x(i) - 4 : x(i)) + '" y="' + (H - 8) + '" text-anchor="' + (i === 0 ? 'start' : i === n - 1 ? 'end' : 'middle') + '">' + esc(l) + '</text>';
+    });
+    c.series.forEach(function (s) {
+      var pts = []; s.plan.forEach(function (v, i) { if (v != null) pts.push(x(i).toFixed(1) + ',' + y(v).toFixed(1)); });
+      if (pts.length) g += '<polyline fill="none" stroke="' + s.color + '" stroke-width="2.5" stroke-linejoin="round" stroke-linecap="round" points="' + pts.join(' ') + '"/>';
+      s.real.forEach(function (v, i) { if (v != null) g += '<rect x="' + (x(i) - 4.5) + '" y="' + (y(v) - 4.5) + '" width="9" height="9" rx="2" fill="' + s.color + '" stroke="var(--card)" stroke-width="1.5"/>'; });
+    });
+    g += '<g class="hov" style="display:none"><line y1="' + G.mt + '" y2="' + (H - G.mb) + '" stroke="var(--gray)" stroke-width="1"/></g>';
+    return '<svg viewBox="0 0 ' + W + ' ' + H + '" width="100%" role="img" aria-label="' + esc(c.titulo) + '">' + g + '</svg>';
+  }
+  function interactivoDeudas(el, c) {
+    el._cd = c;
+    if (!el.querySelector('.tip')) { var t = document.createElement('div'); t.className = 'tip hidden'; el.appendChild(t); }
+    if (el._hovD) return; el._hovD = true;
+    function mostrar(e) {
+      var c = el._cd, svg = el.querySelector('svg'); if (!c || resol !== 'deudas' || !svg) return;
+      var plano = { labels: c.labels, plan: [], real: [] }; c.series.forEach(function (s) { plano.plan = plano.plan.concat(s.plan); plano.real = plano.real.concat(s.real); });
+      var G = geo(plano), r = svg.getBoundingClientRect(), vx = (e.clientX - r.left) * G.W / r.width;
+      var i = Math.max(0, Math.min(G.n - 1, Math.round((vx - G.ml) / (G.W - G.ml - G.mr) * (G.n - 1)))), X = G.x(i);
+      var hov = svg.querySelector('.hov'); hov.style.display = ''; hov.querySelector('line').setAttribute('x1', X); hov.querySelector('line').setAttribute('x2', X);
+      var filas = '', tot = 0;
+      c.series.forEach(function (s) {
+        var v = s.real[i] != null ? s.real[i] : s.plan[i]; if (v == null) return; tot += v;
+        filas += '<div><i style="background:' + s.color + '"></i>' + esc(s.nombre) + (s.real[i] != null ? ' (hoy)' : '') + '<b>' + money(v) + '</b></div>';
+      });
+      var tip = el.querySelector('.tip');
+      tip.innerHTML = '<div class="tt">' + esc(G.L[i]) + ', total ' + money(tot) + '</div>' + filas;
+      tip.style.left = (X / G.W * 100) + '%'; tip.style.transform = X > G.W / 2 ? 'translateX(calc(-100% - 10px))' : 'translateX(10px)';
+      tip.classList.remove('hidden');
+    }
+    el.addEventListener('pointermove', mostrar); el.addEventListener('pointerdown', mostrar);
+  }
+
   function dibujar(c) {
     if (!c) { $('chart').innerHTML = ''; return; }
+    var esD = !!c.series; $('leyTotal').classList.toggle('hidden', esD); $('leyDeudas').classList.toggle('hidden', !esD);
+    if (esD) {
+      $('chart').innerHTML = svgDeudas(c); interactivoDeudas($('chart'), c);
+      $('leyDeudas').innerHTML = c.series.map(function (s) { var hoy = s.real.filter(function (v) { return v != null; })[0];
+        return '<span><i class="ln" style="background:' + s.color + '"></i>' + esc(s.nombre) + (hoy != null ? ' ' + money(hoy) : '') + '</span>'; }).join('');
+      $('chartNota').textContent = 'La línea es el plan de cada deuda; el cuadrado es su saldo real de hoy. Crédito Consumo y CAE muestran lo que falta en cuotas (hoja Config, columnas L a P).';
+      return;
+    }
     var realPts = (c.real || []).filter(function (v) { return v != null; }).length;
     $('chart').innerHTML = svgLineas(c, true);
     interactivo($('chart'), c, { plan: 'Plan', real: 'Real', proy: 'Si sigues así' }, function (l) { return resol === 'dia' ? 'Día ' + l : l; });

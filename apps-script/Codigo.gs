@@ -114,8 +114,15 @@ function config() {
     if (nom && baseActual.indexOf(nom) < 0 && !propias.some(x => x.nombre === nom))
       propias.push({ nombre: nom, plan: Math.max(0, Number(r[1]) || 0), tipo: /cuota|deuda/i.test(String(r[2])) ? 'cuota' : 'gasto' });
   });
+  // Deudas en cuotas (columnas L:P): nombre | cuota | cuotas pendientes | al (fecha) | patrón del pago en la descripción
+  const enCuotas = [];
+  (h && h.getMaxColumns() >= 16 ? h.getRange('L2:P10').getValues() : []).forEach(r => {
+    const nom = String(r[0]).trim(); if (!nom || !(r[3] instanceof Date)) return;
+    let re = null; try { re = new RegExp(String(r[4] || nom), 'i'); } catch (e) { re = new RegExp(nom.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'i'); }
+    enCuotas.push({ nombre: nom, cuota: Number(r[1]) || 0, pendientes: Number(r[2]) || 0, al: r[3], re });
+  });
   _cfg = {
-    feriados, propias, fijas,
+    feriados, propias, fijas, enCuotas,
     pareja: String(kv.nombre_pareja || 'Pareja').trim(),
     medios: String(kv.medios || 'Debito, Transferencia, Efectivo, Ingreso').split(',').map(x => x.trim()).filter(Boolean),
     arriendo: [Number(kv.arriendo_min) || Infinity, Number(kv.arriendo_max) || -Infinity],
@@ -871,6 +878,12 @@ function planVsReal(ss) {
     const j = Number(r[9]); if (planPath[planPath.length - 1].deuda > 0) planPath.push({ k, deuda: Math.max(0, Math.round(isFinite(j) ? j : 0)) });
   });
   const kPlanFin = (planPath.find(x => x.deuda <= 0) || planPath[planPath.length - 1]).k;
+  // Saldo de cada tarjeta y la Línea según el plan, mes a mes (columnas G, H, I de Plan 2027)
+  const planDeuda = { cmr: {}, visa: {}, linea: {} };
+  pl.getRange('A15:I32').getValues().forEach(r => {
+    if (!(r[0] instanceof Date)) return; const k = mesKey(r[0]);
+    planDeuda.cmr[k] = Math.max(0, Math.round(Number(r[6]) || 0)); planDeuda.visa[k] = Math.max(0, Math.round(Number(r[7]) || 0)); planDeuda.linea[k] = Math.max(0, Math.round(Number(r[8]) || 0));
+  });
 
   // Gasto de vida real de este ciclo, llevado a mes completo (los fijos tal cual, lo variable al ritmo actual)
   // El ciclo va desde el día del sueldo del mes anterior hasta el día antes del próximo sueldo
@@ -943,6 +956,20 @@ function planVsReal(ss) {
   historial.forEach(x => { if (mesKey(cicloDe(x.f)) !== kC) return; const i = Math.floor((x.f - inicio) / 86400000); if (i >= 0 && i < N) diaReal[i] = x.deuda; });
 
   const atraso = kProyFin == null ? null : kProyFin - kPlanFin;
+
+  // Cada deuda por separado, mes a mes: plan y saldo real de hoy
+  const serieK = (m, ks) => { const ult = Math.max.apply(null, Object.keys(m).map(Number).concat([kC])); return ks.map(k => (k in m ? m[k] : k > ult ? 0 : null)); };
+  const realHoy = (v, ks) => ks.map(k => (k === kC ? v : null));
+  const movs = n > 0 ? hoja.getRange(2, 1, n, 7).getValues() : [];
+  const cuotasSerie = d => {
+    const kRef = mesKey(cicloDe(d.al)), pagadas = movs.filter(r => r[0] && new Date(r[0]) > d.al && (r[6] === 'Deuda' || r[6] === d.nombre || esCuotaPropia(r[6])) && d.re.test(String(r[3]))).length;
+    return { plan: meses.map(k => Math.max(0, d.pendientes - Math.max(0, k - kRef)) * d.cuota), real: realHoy(Math.max(0, d.pendientes - pagadas) * d.cuota, meses) };
+  };
+  const porDeuda = [
+    { nombre: 'Línea de Crédito', color: '#0A84FF', plan: serieK(planDeuda.linea, meses), real: realHoy(dr.linea, meses) },
+    { nombre: 'TC CMR', color: '#30A14E', plan: serieK(planDeuda.cmr, meses), real: realHoy(dr.cmr, meses) },
+    { nombre: 'TC Banco de Chile', color: '#FF9F0A', plan: serieK(planDeuda.visa, meses), real: realHoy(dr.visa, meses) }
+  ].concat((config().enCuotas || []).map((d, i) => Object.assign({ nombre: d.nombre, color: ['#AF52DE', '#FF375F', '#8E8E93'][i % 3] }, cuotasSerie(d))));
   return {
     plan_categorias: cats, ciclo_nombre: MESES_L[kC % 12], curva_gasto: curvaGasto, curva_gasto_meses: curvaGastoMeses,
     control, pagos_plan: pagosPlan, estados: estadosParaApp(estados),
@@ -951,6 +978,7 @@ function planVsReal(ss) {
     curvas: {
       dia: { titulo: 'Este mes, día a día', labels: Array.from({ length: N }, (_, i) => String(i + 1)), plan: Array(N).fill(pIni), real: diaReal, proy: null },
       mes: { titulo: 'Mes a mes', labels: meses.map(etiqueta), plan: serie(pM, meses), real: meses.map(k => (k in rM ? rM[k] : null)), proy: serie(yM, meses) },
+      deudas: { titulo: 'Cada deuda, mes a mes', labels: meses.map(etiqueta), series: porDeuda },
       anio: { titulo: 'Año a año (deuda a fin de año)', labels: years.map(String), plan: years.map(y => finAnio(pM, y)),
         real: years.map(y => (y === Math.floor(kC / 12) ? dr.total : null)), proy: years.map(y => finAnio(yM, y)) }
     }
