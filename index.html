@@ -412,7 +412,7 @@
 
   // Auto-actualización: el ícono de la pantalla de inicio guarda su propia copia de la página.
   // Al abrir, compara esta versión con la publicada en GitHub y, si cambió, recarga sin caché.
-  var VERSION = '2027-01-02.5';
+  var VERSION = '2027-01-02.6';
   function revisarVersion() {
     fetch('index.html?nocache=' + Date.now(), { cache: 'no-store' }).then(function (r) { return r.text(); }).then(function (t) {
       var m = t.match(/var VERSION = '([^']+)'/);
@@ -722,7 +722,7 @@
       $('chart').innerHTML = svgDeudas(c); interactivoDeudas($('chart'), c);
       $('leyDeudas').innerHTML = c.series.map(function (s) { var hoy = s.real.filter(function (v) { return v != null; })[0];
         return '<span><i class="ln" style="background:' + s.color + '"></i>' + esc(s.nombre) + (hoy != null ? ' ' + money(hoy) : '') + '</span>'; }).join('');
-      $('chartNota').textContent = 'La línea es el plan de cada deuda; el cuadrado es su saldo real de hoy. Crédito Consumo y CAE muestran lo que falta en cuotas (hoja Config, columnas L a P).';
+      $('chartNota').textContent = 'La línea es el plan de cada deuda; el cuadrado es su saldo real de hoy. Crédito Consumo y CAE muestran lo que falta en cuotas (hoja Config, columnas L a Q).';
       return;
     }
     var realPts = (c.real || []).filter(function (v) { return v != null; }).length;

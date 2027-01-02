@@ -114,12 +114,12 @@ function config() {
     if (nom && baseActual.indexOf(nom) < 0 && !propias.some(x => x.nombre === nom))
       propias.push({ nombre: nom, plan: Math.max(0, Number(r[1]) || 0), tipo: /cuota|deuda/i.test(String(r[2])) ? 'cuota' : 'gasto' });
   });
-  // Deudas en cuotas (columnas L:P): nombre | cuota | cuotas pendientes | al (fecha) | patrón del pago en la descripción
+  // Deudas en cuotas (columnas L:Q): nombre | cuota | cuotas pendientes | al (fecha) | patrón del pago | saldo después de las cuotas
   const enCuotas = [];
-  (h && h.getMaxColumns() >= 16 ? h.getRange('L2:P10').getValues() : []).forEach(r => {
+  (h && h.getMaxColumns() >= 16 ? h.getRange(2, 12, 9, Math.min(6, h.getMaxColumns() - 11)).getValues() : []).forEach(r => {
     const nom = String(r[0]).trim(); if (!nom || !(r[3] instanceof Date)) return;
     let re = null; try { re = new RegExp(String(r[4] || nom), 'i'); } catch (e) { re = new RegExp(nom.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'i'); }
-    enCuotas.push({ nombre: nom, cuota: Number(r[1]) || 0, pendientes: Number(r[2]) || 0, al: r[3], re });
+    enCuotas.push({ nombre: nom, cuota: Number(r[1]) || 0, pendientes: Number(r[2]) || 0, al: r[3], re, resto: Number(r[5]) || 0 });
   });
   _cfg = {
     feriados, propias, fijas, enCuotas,
@@ -963,7 +963,8 @@ function planVsReal(ss) {
   const movs = n > 0 ? hoja.getRange(2, 1, n, 7).getValues() : [];
   const cuotasSerie = d => {
     const kRef = mesKey(cicloDe(d.al)), pagadas = movs.filter(r => r[0] && new Date(r[0]) > d.al && (r[6] === 'Deuda' || r[6] === d.nombre || esCuotaPropia(r[6])) && d.re.test(String(r[3]))).length;
-    return { plan: meses.map(k => Math.max(0, d.pendientes - Math.max(0, k - kRef)) * d.cuota), real: realHoy(Math.max(0, d.pendientes - pagadas) * d.cuota, meses) };
+    // Saldo = cuotas que faltan por la cuota, más lo que queda después de esas cuotas (columna Q)
+    return { plan: meses.map(k => Math.max(0, d.pendientes - Math.max(0, k - kRef)) * d.cuota + d.resto), real: realHoy(Math.max(0, d.pendientes - pagadas) * d.cuota + d.resto, meses) };
   };
   let porDeuda = [];
   try {
