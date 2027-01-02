@@ -411,7 +411,7 @@
 
   // Auto-actualización: el ícono de la pantalla de inicio guarda su propia copia de la página.
   // Al abrir, compara esta versión con la publicada en GitHub y, si cambió, recarga sin caché.
-  var VERSION = '2027-01-02.3';
+  var VERSION = '2027-01-02.4';
   function revisarVersion() {
     fetch('index.html?nocache=' + Date.now(), { cache: 'no-store' }).then(function (r) { return r.text(); }).then(function (t) {
       var m = t.match(/var VERSION = '([^']+)'/);
@@ -455,7 +455,7 @@
       d.categorias = alfa(d.categorias || []);
       (d.movimientos || []).sort(porFechaMov);
       [d.comp_yo, d.comp_ella].forEach(function (l) { (l || []).sort(function (a, b) { return String(b.iso || '').localeCompare(String(a.iso || '')) || (b.fila || 0) - (a.fila || 0); }); });
-      data = d; pintar();
+      data = d; pintar(); restaurarVista();
     }).catch(function (e) {
       if (String(e.message) === 'sin acceso') { toast('Clave incorrecta'); mostrarSetup(); return; }
       if (!silencioso) toast('No se pudo cargar: ' + e.message);
@@ -1212,7 +1212,24 @@
     $('tbBack').classList.toggle('hidden', v !== 'detalle');
     $('topbar').classList.toggle('ver', v === 'detalle');
     window.scrollTo(0, 0);
+    guardarVista();
   }
+  // Recordar la pantalla (y el scroll) para volver a ella al recargar la página o reabrir la app
+  function guardarVista() {
+    if (!restaurada) return;   // hasta que se restaure, no pisar lo guardado
+    try { localStorage.setItem('miplata_vista', JSON.stringify({ v: vista, fila: vista === 'detalle' ? dFila : null, y: Math.round(window.scrollY), t: Date.now() })); } catch (e) {}
+  }
+  var restaurada = false;
+  function restaurarVista() {
+    if (restaurada) return; restaurada = true;
+    var g; try { g = JSON.parse(localStorage.getItem('miplata_vista') || 'null'); } catch (e) { g = null; }
+    if (!g || !g.v || g.v === 'inicio' || !$('v-' + g.v) || Date.now() - g.t > 12 * 3600000) return;
+    if (g.v === 'detalle') { if (!movPorFila(g.fila)) return; dFila = g.fila; pintarDetalle(); }
+    ver(g.v);
+    if (g.y) setTimeout(function () { window.scrollTo(0, g.y); }, 0);
+  }
+  window.addEventListener('pagehide', guardarVista);
+  document.addEventListener('visibilitychange', function () { if (document.visibilityState === 'hidden') guardarVista(); });
   $('tbBack').onclick = function () { ver('revisar'); };
   [].forEach.call(document.querySelectorAll('nav button'), function (b) { b.onclick = function () { ver(b.dataset.v); if (b.dataset.v === 'inicio') cargar(true); }; });
 
