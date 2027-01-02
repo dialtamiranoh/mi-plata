@@ -74,16 +74,17 @@ App web personal para salir de deudas sin generar deuda nueva, sabiendo en todo 
 | Deuda | Pagos a tarjetas, Línea y consumo | Reconoce los pagos del plan; no es gasto de vida |
 | Ingreso | Plata recibida | Compensa el límite diario; no es gasto |
 | Efectivo | Giros en cajero | Asignada sola a los giros |
-| Discrecional | Lo que sobra para hacer cosas en el mes | Su presupuesto se recalcula (ver abajo); efectivo registrado sin categoría y transferencias menores a $1.000 caen aquí |
+| Discrecional | Gastos no planificados sin categoría específica | Presupuesto propio; efectivo registrado sin categoría y transferencias menores a $1.000 caen aquí |
 
-- **Discrecional = lo que sobra**: Resumen Mes C21 = gastos de vida del plan (Plan 2027 B5) menos el presupuesto de todas las demás categorías de gasto de vida y de las propias de tipo "Gasto del mes". Si le das presupuesto a Restaurant o Delivery, o creas una categoría de gasto, Discrecional baja en ese monto y el plan no cambia.
-- Las categorías de gasto con presupuesto 0 (Delivery, Transporte, Restaurant, Efectivo, Salud) cuentan dentro de la bolsa de Discrecional: en la app dicen "cuenta en Discrecional".
+- **Tope del plan y presupuestos**: todas las categorías de gasto de vida tienen presupuesto propio y entran en el plan. El tope es el gasto de vida del plan (Plan 2027 B5, hoy $1.093.599), lo que permite salir de deudas a tiempo: pagar la deuda y las cuotas es la prioridad. Resumen Mes B34 (tope), B35 (asignado: filas de gasto de vida más propias de tipo Gasto del mes) y B36 (sin asignar). Subir un presupuesto, fijo o propio, solo se puede hasta lo que queda sin asignar; si no cabe, hay que bajar otro primero (la API responde el error). Discrecional es una categoría más, para gastos no planificados sin categoría específica, con presupuesto propio (ya no es el resto).
+- Los presupuestos se editan en la app desde "Dónde te desvías" (tocar la categoría) o en Saldos, sección Categorías (API `editarCategoria` con `plan`). En las fijas el monto queda en Resumen Mes columna C (reemplaza la fórmula). El de Deuda lo calcula el plan y no se edita.
+- Una categoría con presupuesto 0 y gastos dice "sin presupuesto" en la app.
 - Las 8 con lógica (Vivienda, Servicios Basicos, Deuda, Compartido, Ajuste compartido, Efectivo, Ingreso, Discrecional) no se renombran desde la app (`CON_LOGICA` en el código). El resto de las fijas se renombra de verdad: cambia en toda la planilla y el nombre anterior desaparece. No hay tabla de nombres ni categorías proxy.
 - Lo que ninguna regla reconoce queda "Sin categoría", se pinta naranjo en Movimientos, llega un correo de aviso y aparece en "Para revisar" de la pestaña Movimientos.
 - Una corrección manual de categoría nunca se sobrescribe.
 
 **Propias** (hoja Config, columnas H nombre, I presupuesto mensual, puede ser fórmula, y J tipo): se crean desde cualquier selector de categoría con "+ Nueva categoría" (API `categoria`: nombre, plan, tipo `gasto` o `cuota`) y se editan en Saldos, sección Categorías (API `editarCategoria`). Aparecen como una categoría más en "Dónde te desvías" y suman en el TOTAL de Resumen Mes.
-- **Gasto del mes**: se reparte parejo en el ciclo, cuenta en el límite diario y en las alertas; su presupuesto sale de Discrecional.
+- **Gasto del mes**: se reparte parejo en el ciclo, cuenta en el límite diario y en las alertas; su presupuesto cuenta dentro del tope del plan.
 - **Cuota o deuda**: se espera el día 1 del ciclo, no es gasto de vida, no cuenta en el límite diario y no se comparte.
 - Renombrar una propia cambia su nombre en Config, movimientos, reglas, bolsas y fórmulas. Si el presupuesto no se toca, una fórmula se conserva.
 

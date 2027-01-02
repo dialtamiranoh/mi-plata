@@ -410,7 +410,7 @@
 
   // Auto-actualización: el ícono de la pantalla de inicio guarda su propia copia de la página.
   // Al abrir, compara esta versión con la publicada en GitHub y, si cambió, recarga sin caché.
-  var VERSION = '2027-01-02.1';
+  var VERSION = '2027-01-02.2';
   function revisarVersion() {
     fetch('index.html?nocache=' + Date.now(), { cache: 'no-store' }).then(function (r) { return r.text(); }).then(function (t) {
       var m = t.match(/var VERSION = '([^']+)'/);
@@ -539,11 +539,19 @@
     $('cats').innerHTML = '<div class="label" style="margin-bottom:8px">Gastado contra plan del mes (la raya es el plan)</div>' + cats.map(function (c) {
       var over = c.gastado > c.plan, base = Math.max(c.plan, c.gastado, 1), w = Math.min(100, c.gastado / base * 100), mk = c.plan / base * 100;
       var col = !c.plan ? 'var(--orange)' : over ? 'var(--red)' : 'var(--green)';
-      var txt = money(c.gastado) + (c.plan ? ' de ' + money(c.plan) : c.cat === 'Sin categoría' ? ', revisar' : ', cuenta en Discrecional');
-      return '<div class="cat"><div class="top"><span>' + esc(c.cat) + (over && c.plan ? ' <span class="rojo">+' + money(c.gastado - c.plan) + '</span>' : '') + '</span><b>' + txt + '</b></div>' +
+      var txt = money(c.gastado) + (c.plan ? ' de ' + money(c.plan) : c.cat === 'Sin categoría' ? ', revisar' : ', sin presupuesto');
+      return '<div class="cat" data-editcat="' + esc(c.cat) + '" style="cursor:pointer"><div class="top"><span>' + esc(c.cat) + (over && c.plan ? ' <span class="rojo">+' + money(c.gastado - c.plan) + '</span>' : '') + '</span><b>' + txt + '</b></div>' +
         '<div class="track"><div class="fill" style="width:' + w.toFixed(1) + '%;background:' + col + '"></div>' + (c.plan ? '<div class="mark" style="left:calc(' + mk.toFixed(1) + '% - 1px)"></div>' : '') + '</div></div>';
-    }).join('');
+    }).join('') + '<p class="nota" style="margin-top:8px">Toca una categoría para cambiar su presupuesto.</p>';
   }
+  // Editar el presupuesto desde "Dónde te desvías"
+  $('cats').addEventListener('click', function (e) {
+    var r = e.target.closest('[data-editcat]'); if (!r || !data) return;
+    var nom = r.dataset.editcat, p = (data.propias || []).filter(function (x) { return x.nombre === nom; })[0];
+    if (p) { pedirCategoria(null, null, p); return; }
+    var f = (data.cats_fijas || []).filter(function (x) { return x.nombre === nom; })[0];
+    if (f && (f.plan_editable || f.editable)) pedirCategoria(null, null, fijaEdit(f)); else toast('El presupuesto de ' + nom + ' lo calcula el plan');
+  });
 
   // Gasto de vida del ciclo: cuánto llevas contra lo que permite el presupuesto a la fecha, y cómo cerrarías el mes
   var vistaGasto = 'mes';
@@ -840,15 +848,22 @@
     catCb = cb; catVolver = volver; catEdit = edit || null;
     $('ctT').textContent = edit ? 'Editar categoría' : 'Nueva categoría'; $('cGo').textContent = edit ? 'Guardar' : 'Crear';
     $('cNom').value = edit ? edit.nombre : ''; $('cPlan').value = edit ? money(edit.plan) : '';
-    var fija = !!(edit && edit.fija); $('cPlan').closest('.cell').classList.toggle('hidden', fija); $('cTipo').classList.toggle('hidden', fija);
+    var fija = !!(edit && edit.fija);
+    $('cPlan').closest('.cell').classList.toggle('hidden', fija && !edit.plan_editable); $('cTipo').classList.toggle('hidden', fija);
+    $('cNom').disabled = fija && !edit.renombrable;
     tipoCat(edit ? edit.tipo : 'gasto'); abrirSheet('sheetCat'); if (!edit) setTimeout(function () { $('cNom').focus(); }, 50);
   }
+  function fijaEdit(f) { return { nombre: f.nombre, fija: true, tipo: 'gasto', plan: f.plan || 0, plan_editable: !!f.plan_editable, renombrable: !!f.editable }; }
   function listaPropias(d) {
     var ps = d.propias || [];
-    $('propias').innerHTML = (d.cats_fijas || []).map(function (x, i) {
-      return x.editable
-        ? '<button class="cell" data-fija="' + i + '"><span class="grow">' + esc(x.nombre) + '<span class="sub">Fija, se puede renombrar</span></span>' + CHEV + '</button>'
-        : '<div class="cell"><span class="grow">' + esc(x.nombre) + '<span class="sub">Fija, con lógica en el sistema</span></span></div>';
+    var pr = d.presupuesto || {};
+    $('propias').innerHTML = (pr.tope ? '<div class="cell"><span class="grow">Tope del plan ' + money(pr.tope) + '<span class="sub ' + (pr.sin_asignar < 0 ? 'rojo' : '') + '">' +
+      (pr.sin_asignar < 0 ? 'Te pasas por ' + money(-pr.sin_asignar) + ': baja algún presupuesto' : 'Sin asignar ' + money(pr.sin_asignar)) + '</span></span></div>' : '') +
+      (d.cats_fijas || []).map(function (x, i) {
+      var sub = (x.plan != null ? money(x.plan) + ' al mes' : 'Sin presupuesto') + (x.plan_editable ? '' : x.plan != null ? ', lo calcula el plan' : '') + (x.editable ? '' : ', nombre fijo');
+      return x.editable || x.plan_editable
+        ? '<button class="cell" data-fija="' + i + '"><span class="grow">' + esc(x.nombre) + '<span class="sub">' + sub + '</span></span>' + CHEV + '</button>'
+        : '<div class="cell"><span class="grow">' + esc(x.nombre) + '<span class="sub">' + sub + '</span></span></div>';
     }).join('') + ps.map(function (x, i) {
       return '<button class="cell" data-prop="' + i + '"><span class="grow">' + esc(x.nombre) + '<span class="sub">' + (x.tipo === 'cuota' ? 'Cuota o deuda' : 'Gasto del mes') + ', ' + money(x.plan) + ' al mes' + (x.formula ? ' (fórmula)' : '') + '</span></span>' + CHEV + '</button>';
     }).join('') + '<button class="cell" id="propNueva"><span class="grow" style="color:var(--accent)">Nueva categoría</span></button>';
@@ -856,16 +871,17 @@
   $('propias').addEventListener('click', function (e) {
     if (e.target.closest('#propNueva')) { pedirCategoria(null, null); return; }
     var fj = e.target.closest('[data-fija]');
-    if (fj && data) { pedirCategoria(null, null, { nombre: data.cats_fijas[Number(fj.dataset.fija)].nombre, fija: true, tipo: 'gasto', plan: 0 }); return; }
+    if (fj && data) { pedirCategoria(null, null, fijaEdit(data.cats_fijas[Number(fj.dataset.fija)])); return; }
     var b = e.target.closest('[data-prop]'); if (!b || !data) return;
     pedirCategoria(null, null, data.propias[Number(b.dataset.prop)]);
   });
   function tipoCat(t) {
     [].forEach.call($('cTipo').children, function (b) { b.classList.toggle('on', b.dataset.t === t); });
-    if (catEdit && catEdit.fija) { $('cNota').textContent = 'Es una categoría fija: su presupuesto sale de Resumen Mes. Al cambiar el nombre cambia en toda la planilla (movimientos, Resumen, Calendario, reglas y bolsas) y el nombre anterior desaparece.'; return; }
+    var pr = (data && data.presupuesto) || {}, libre = pr.tope ? ' Quedan ' + money(Math.max(0, pr.sin_asignar)) + ' sin asignar del tope del plan (' + money(pr.tope) + '); para subir un presupuesto más que eso, baja primero otro.' : '';
+    if (catEdit && catEdit.fija) { $('cNota').textContent = (catEdit.renombrable ? 'Al cambiar el nombre cambia en toda la planilla y el nombre anterior desaparece. ' : 'El nombre es fijo porque tiene lógica en el sistema. ') + (catEdit.plan_editable ? libre : ''); return; }
     $('cNota').textContent = (catEdit && catEdit.formula ? 'Este presupuesto lo calcula una fórmula de la planilla: si lo cambias aquí queda fijo. ' : '') + (catEdit ? 'Al cambiar el nombre se actualizan todos sus movimientos. ' : '') + (t === 'cuota'
       ? 'Una cuota o pago de deuda (como el CAE): se espera una vez al mes y no cuenta en tu límite diario. Pon el monto real de la cuota.'
-      : 'Un gasto del día a día con su propio presupuesto. Ese presupuesto sale de Discrecional, para que el plan siga igual, y cuenta en tu límite diario y en las alertas.');
+      : 'Un gasto del día a día con su propio presupuesto: cuenta en tu límite diario y en las alertas.' + libre);
   }
   $('cTipo').addEventListener('click', function (e) { var b = e.target.closest('[data-t]'); if (b) tipoCat(b.dataset.t); });
   function cerrarCat() { cerrarSheets(); if (catVolver) abrirSheet(catVolver); catVolver = null; }
@@ -876,7 +892,7 @@
     if (nom.length < 2) { toast('Escribe un nombre'); return; }
     $('cGo').disabled = true;
     var ed = catEdit, body = ed
-      ? (ed.fija ? { accion: 'editarCategoria', nombre: ed.nombre, nuevo: nom } : { accion: 'editarCategoria', nombre: ed.nombre, nuevo: nom, tipo: tipo, plan: plan === ed.plan ? '' : (plan || 0) })
+      ? (ed.fija ? { accion: 'editarCategoria', nombre: ed.nombre, nuevo: ed.renombrable ? nom : ed.nombre, plan: ed.plan_editable && plan !== ed.plan ? (plan || 0) : '' } : { accion: 'editarCategoria', nombre: ed.nombre, nuevo: nom, tipo: tipo, plan: plan === ed.plan ? '' : (plan || 0) })
       : { accion: 'categoria', nombre: nom, plan: plan || 0, tipo: tipo };
     api(body).then(function (r) {
       if (r.error) throw new Error(r.error);

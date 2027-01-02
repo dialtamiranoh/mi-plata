@@ -517,6 +517,22 @@ function propiasParaApp() {
   return out;
 }
 
+// Tope de gasto de vida (Resumen Mes B34 = gastos de vida del plan), lo asignado a categorías (B35) y lo que queda (B36).
+// Pagar la deuda es la prioridad: los presupuestos de las categorías no pueden pasar el tope.
+function presupuestoVida(ss) {
+  const v = ss.getSheetByName('Resumen Mes').getRange('B34:B36').getValues();
+  return { tope: Math.round(Number(v[0][0]) || 0), asignado: Math.round(Number(v[1][0]) || 0), sin_asignar: Math.round(Number(v[2][0]) || 0) };
+}
+// Revisa que subir un presupuesto en "delta" no pase el tope
+function cabeEnTope(ss, delta) {
+  if (delta <= 0) return null;
+  const p = presupuestoVida(ss);
+  return delta > p.sin_asignar ? 'No cabe en el plan: quedan ' + plata(Math.max(0, p.sin_asignar)) + ' sin asignar del tope de ' + plata(p.tope) +
+    '. Baja primero el presupuesto de otra categoría.' : null;
+}
+// Categorías fijas cuyo presupuesto no se edita: Deuda lo calcula el plan
+const PRESUPUESTO_FIJO = ['Deuda'];
+
 // Edita una categoría. Las propias: nombre, presupuesto y tipo. Las fijas sin lógica en el código: solo el nombre
 // (su presupuesto viene de Resumen Mes). Renombrar es de verdad: cambia en toda la planilla (movimientos, Resumen Mes,
 // Calendario, reglas de Config, bolsas compartidas y fórmulas que la nombran entre comillas) y el nombre anterior desaparece.
@@ -526,19 +542,30 @@ function editarCategoria(b) {
   const fija = esFija(viejo);
   const filas = h.getMaxColumns() >= 10 ? h.getRange('H2:H60').getValues() : [], i = filas.findIndex(r => String(r[0]).trim() === viejo);
   if (!viejo || viejo === SIN_CATEGORIA || (!fija && i < 0)) return { error: 'categoría desconocida' };
-  if (fija && CON_LOGICA.indexOf(viejo) >= 0) return { error: viejo + ' tiene lógica en el sistema y no se renombra' };
+  if (fija && nuevo !== viejo && CON_LOGICA.indexOf(viejo) >= 0) return { error: viejo + ' tiene lógica en el sistema y no se renombra' };
   if (nuevo.length < 2 || nuevo.length > 30) return { error: 'el nombre debe tener entre 2 y 30 letras' };
   if (/[=+@"-]/.test(nuevo.charAt(0)) || /"/.test(nuevo)) return { error: 'nombre inválido' };
   if (CON_LOGICA.indexOf(nuevo) >= 0 || (nuevo !== viejo && categorias().concat([SIN_CATEGORIA]).some(c => c !== viejo && sinTildes(c).toLowerCase() === sinTildes(nuevo).toLowerCase())))
     return { error: 'esa categoría ya existe' };
+  const hayPlan = b.plan !== undefined && b.plan !== null && b.plan !== '', plan = Math.round(Number(b.plan));
+  if (hayPlan && (!(plan >= 0) || plan > 5000000)) return { error: 'presupuesto inválido' };
   if (!fija) {
-    const fila = i + 2;
-    if (b.plan !== undefined && b.plan !== null && b.plan !== '') {
-      const plan = Math.round(Number(b.plan));
-      if (!(plan >= 0) || plan > 5000000) return { error: 'presupuesto inválido' };
-      h.getRange(fila, 9).setValue(plan);
-    }
-    if (b.tipo) h.getRange(fila, 10).setValue(b.tipo === 'cuota' ? 'Cuota o deuda' : 'Gasto del mes');
+    // Lo que suma al tope es el presupuesto de las de tipo Gasto del mes
+    const fila = i + 2, act = h.getRange(fila, 9, 1, 2).getValues()[0];
+    const antes = /cuota|deuda/i.test(String(act[1])) ? 0 : Number(act[0]) || 0;
+    const tipoN = b.tipo ? (b.tipo === 'cuota' ? 'cuota' : 'gasto') : (/cuota|deuda/i.test(String(act[1])) ? 'cuota' : 'gasto');
+    const despues = tipoN === 'cuota' ? 0 : (hayPlan ? plan : Number(act[0]) || 0);
+    const no = cabeEnTope(ss, despues - antes); if (no) return { error: no };
+    if (hayPlan) h.getRange(fila, 9).setValue(plan);
+    if (b.tipo) h.getRange(fila, 10).setValue(tipoN === 'cuota' ? 'Cuota o deuda' : 'Gasto del mes');
+  } else if (hayPlan) {
+    // Fijas: el presupuesto es la columna C de su fila en Resumen Mes (queda como monto fijo, ya no como fórmula)
+    if (PRESUPUESTO_FIJO.indexOf(viejo) >= 0 || FIJAS_SIN_PRESUPUESTO.indexOf(viejo) >= 0) return { error: 'el presupuesto de ' + viejo + ' lo calcula el plan' };
+    const rm = ss.getSheetByName('Resumen Mes'), k = rm.getRange('A8:A24').getValues().findIndex(r => String(r[0]).trim() === viejo);
+    if (k < 0) return { error: 'categoría desconocida' };
+    const antes = Number(rm.getRange(k + 8, 3).getValue()) || 0;
+    const no = cabeEnTope(ss, plan - antes); if (no) return { error: no };
+    rm.getRange(k + 8, 3).setValue(plan);
   }
   let movidos = 0;
   if (nuevo !== viejo) {
@@ -567,6 +594,7 @@ function nuevaCategoria(b) {
   if (!(plan >= 0) || plan > 5000000) return { error: 'presupuesto inválido' };
   if (categorias().concat([SIN_CATEGORIA]).some(c => sinTildes(c).toLowerCase() === sinTildes(nom).toLowerCase())) return { error: 'esa categoría ya existe' };
   const ss = SpreadsheetApp.openById(SPREADSHEET_ID), h = ss.getSheetByName(HOJA_CONFIG);
+  if (tipo === 'Gasto del mes') { const no = cabeEnTope(ss, plan); if (no) return { error: no }; }
   if (h.getMaxColumns() < 10) h.insertColumnsAfter(h.getMaxColumns(), 10 - h.getMaxColumns());
   h.getRange('H1:J1').setValues([['CATEGORÍAS PROPIAS', 'Presupuesto mensual', 'Tipo']]).setFontWeight('bold');
   const col = h.getRange('H2:H60').getValues(), i = col.findIndex(r => !String(r[0]).trim());
@@ -604,7 +632,10 @@ function resumen() {
   Object.assign(d, resumenCompartidos(ss));
   d.categorias = categorias(); d.medios = config().medios;
   d.propias = propiasParaApp();
-  d.cats_fijas = (config().fijas || []).map(c => ({ nombre: c, editable: CON_LOGICA.indexOf(c) < 0 }));
+  const planFija = {}; ss.getSheetByName('Resumen Mes').getRange('A8:C24').getValues().forEach(r => { planFija[String(r[0]).trim()] = Math.round(Number(r[2]) || 0); });
+  d.cats_fijas = (config().fijas || []).map(c => ({ nombre: c, editable: CON_LOGICA.indexOf(c) < 0,
+    plan: planFija[c] !== undefined ? planFija[c] : null, plan_editable: planFija[c] !== undefined && PRESUPUESTO_FIJO.indexOf(c) < 0 }));
+  d.presupuesto = presupuestoVida(ss);
   d.url_planilla = urlPlanilla();   // la app lo usa para el botón "Abrir planilla" (no queda en el repo público)
   d.generado = Utilities.formatDate(new Date(), TZ, 'dd/MM HH:mm');
   return d;
