@@ -410,7 +410,7 @@
 
   // Auto-actualización: el ícono de la pantalla de inicio guarda su propia copia de la página.
   // Al abrir, compara esta versión con la publicada en GitHub y, si cambió, recarga sin caché.
-  var VERSION = '2027-01-01.4';
+  var VERSION = '2027-01-02.1';
   function revisarVersion() {
     fetch('index.html?nocache=' + Date.now(), { cache: 'no-store' }).then(function (r) { return r.text(); }).then(function (t) {
       var m = t.match(/var VERSION = '([^']+)'/);
@@ -760,7 +760,7 @@
     if (!x) { $('simOut').innerHTML = ''; return; }
     var queda = c ? c.disponible_hoy - x : null, ok = q >= 0 && (queda == null || queda >= 0);
     var txt = q < 0 ? 'No: sería deuda nueva por ' + money(-q) + ' (no tienes esa plata propia).'
-      : queda != null && queda < 0 ? 'No cabe en tu límite de hoy: te pasarías ' + money(-queda) + ', y tendrías que poner o generar esa plata hoy para compensar.'
+      : queda != null && queda < 0 ? 'No cabe en tu límite de hoy: te pasarías ' + money(-queda) + '. Tendrías que compensarlo con un ingreso hoy o gastando menos los próximos días.'
       : 'Sí. Te quedarían ' + money(queda != null ? queda : q) + (queda != null ? ' del límite de hoy.' : ' de plata propia.');
     $('simOut').className = 'sem ' + (ok ? 'verde' : 'rojo');
     $('simOut').innerHTML = semHtml(ok ? 'verde' : 'rojo', txt);
@@ -776,7 +776,7 @@
     $('hoyBar').style.width = Math.min(100, usado * 100).toFixed(1) + '%';
     $('hoyBar').style.background = pasado ? 'var(--red)' : usado > 0.8 ? 'var(--orange)' : 'var(--green)';
     $('hoyDetalle').textContent = (pasado
-      ? 'Para compensar, hoy tienes que poner o generar ' + money(c.compensar_hoy) + '. Si no, se descuenta de los días que quedan y mañana podrás gastar ' + money(c.limite_manana) + '.'
+      ? 'Puedes compensarlo de dos formas: registrar hoy un ingreso por ' + money(c.compensar_hoy) + ', o gastar menos los próximos días: tu límite baja de ' + money(c.limite_hoy) + ' a ' + money(c.limite_manana) + ' al día.'
       : 'Llevas ' + money(c.gastado_hoy) + ' de ' + money(c.limite_hoy) + (c.ingreso_hoy ? ' más ' + money(c.ingreso_hoy) + ' de ingresos de hoy' : '') + ' en gastos variables.') +
       ' Quedan ' + c.dias_restantes + (c.dias_restantes === 1 ? ' día' : ' días') + ' y ' + money(Math.max(0, c.var_queda)) + ' del presupuesto variable del mes.';
     $('hoyCompensar').classList.toggle('hidden', !pasado);

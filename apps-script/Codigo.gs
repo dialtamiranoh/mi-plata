@@ -718,7 +718,7 @@ function curvaGastoPorMes(g, realMes, primerMov, kC, kPlanFin, vidaReal) {
 // ================= CONTROL DIARIO Y PAGOS DEL PLAN =================
 // Límite de hoy: lo que queda del presupuesto variable del mes (categorías con día 0 en Calendario),
 // repartido en los días que faltan, contando hoy. Lo gastado hoy no baja el límite de hoy, sí el de mañana.
-// Si te pasas, la diferencia es lo que tienes que poner o generar hoy para compensar: un ingreso extra de hoy
+// Si te pasas, la diferencia se compensa con un ingreso extra de hoy o gastando menos los días que quedan:
 // (categoría Ingreso) se descuenta del exceso; los ingresos extra de días anteriores suman al presupuesto que queda.
 function controlDiario(varDia, varPlan, N, hoy, cats, ingDia) {
   ingDia = ingDia || [];
@@ -1174,7 +1174,7 @@ function vigilar(filas) {
   const avisos = [];
   if (compras.some(f => fmtD(f[0]) === hoyS) && c.disponible_hoy < 0 && una('al_lim_' + hoyS))
     avisos.push(['Te pasaste del límite de hoy: compensa ' + plata(c.compensar_hoy), 'Te pasaste del límite de hoy: llevas ' + plata(c.gastado_hoy) + ' de ' + plata(c.limite_hoy) +
-      '. Para compensar hoy tienes que poner o generar ' + plata(c.compensar_hoy) + ' (anótalo en la app como Ingreso). Si no, se descuenta de los días que quedan y mañana podrás gastar ' + plata(c.limite_manana) + '.']);
+      '. Puedes compensarlo de dos formas: registrar hoy un ingreso por ' + plata(c.compensar_hoy) + ' (en la app, medio Ingreso), o gastar menos los próximos días: tu límite baja de ' + plata(c.limite_hoy) + ' a ' + plata(c.limite_manana) + ' al día.']);
   c.cats_excedidas.forEach(x => {
     if (compras.some(f => f[6] === x.cat) && una('al_cat_' + ciclo + '_' + x.cat))
       avisos.push([x.cat + ' pasó su presupuesto', x.cat + ' pasó su presupuesto del mes: ' + plata(x.gastado) + ' de ' + plata(x.plan) + ' (' + plata(x.exceso) + ' de más).']);
