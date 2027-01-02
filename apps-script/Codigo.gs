@@ -829,6 +829,8 @@ function planVsReal(ss) {
   agregarPropias(cal);
   let fijoReal = 0, varReal = 0, fijoPlan = 0, varPlan = 0;
   Object.keys(cal).forEach(c => { if (noVida(c)) return; if (cal[c].dia > 0) fijoPlan += cal[c].plan; else varPlan += cal[c].plan; });
+  const sueldoPlan = Number(ss.getSheetByName('Supuestos').getRange('B5').getValue()) || 0;
+  const esSueldo = (desc, monto) => /sueldo|remuneraci|liquidaci/i.test(String(desc)) || (sueldoPlan > 0 && Number(monto) >= sueldoPlan * 0.8);
   const hoja = ss.getSheetByName(HOJA), n = hoja.getLastRow() - 1;
   const realDia = Array(N).fill(0), varDia = Array(N).fill(0), ingDia = Array(N).fill(0), realCat = {}, realMes = {}, pagos = [];
   const esVariable = c => c !== 'Ajuste compartido' && !((cal[c] || {}).dia > 0);
@@ -838,7 +840,8 @@ function planVsReal(ss) {
     if (!r[0]) return;
     const f = new Date(r[0]); if (!primerMov || f < primerMov) primerMov = f;
     if (r[6] === 'Deuda' && mesKey(new Date(r[2])) === kC) pagos.push({ desc: String(r[3]), monto: Number(r[4]) || 0, f });
-    if (r[6] === 'Ingreso' && mesKey(new Date(r[2])) === kC)   // ingresos extra (el sueldo no se anota aquí): compensan el gasto
+    // Ingresos extra compensan el gasto del día. El sueldo no: ya está contado en el presupuesto del plan.
+    if (r[6] === 'Ingreso' && mesKey(new Date(r[2])) === kC && !esSueldo(r[3], r[4]))
       ingDia[Math.min(N - 1, Math.max(0, Math.floor((f - inicio) / 86400000)))] += Number(r[4]) || 0;
     if (propGast[r[6]] !== undefined && mesKey(new Date(r[2])) === kC) propGast[r[6]] += Number(r[4]) || 0;
     if (noVida(r[6])) return;
